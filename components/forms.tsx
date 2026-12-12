@@ -22,6 +22,7 @@ export function Input({
   min?: string;
   max?: string;
   pattern?: string;
+  placeholder?: string;
 }) {
   return (
     <label>

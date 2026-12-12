@@ -74,4 +74,4 @@ The tests exercise recurrence, recovery, overlapping cron requests, reminder sup
 
 ## Later phases
 
-Phase 2 will add employee hours, schedules and phone PIN access. Phase 3 will add monthly profit and loss, accountant CSV/PDF exports and the customer portal. Phase 1 public links open individual documents. Payroll tax calculations, QuickBooks integration, payment processing and live Outlook delivery are outside Phase 1.
+The admin office includes employees, shift schedules, days out, time entries, and a payroll CSV. Gross pay is hours times rate, calculated in the app. The Airtable Labor Cost formula is whole dollars, so payroll does not use it. Shifts link to a client, not a service agreement. Days out are saved as Cancelled with a note that starts with "Out:" because Shifts Status has no Out choice. Phone PIN sign-in is still later. Phase 3 will add monthly profit and loss, accountant reports beyond this payroll CSV, and the customer portal. Phase 1 public links open individual documents. Payroll tax calculations, QuickBooks integration, payment processing, and live Outlook delivery are outside this implementation.
