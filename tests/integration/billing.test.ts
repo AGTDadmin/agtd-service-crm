@@ -4,7 +4,7 @@ import { cron } from "../../lib/billing";
 import { exclusive, type Row } from "../../lib/db";
 import { today, addDays } from "../../lib/schedule";
 // REST-shaped in-memory fixture. The production adapter, scheduler, PDFs and console sender run unchanged.
-test("two overlapping runs issue one invoice, one line and one reminder; stale dates recover", async () => {
+test("two overlapping runs issue one draft invoice when email is not configured; stale dates recover", async () => {
   const day = today(),
     weekAgo = addDays(day, -7);
   const id = (n: number) => "rec" + String(n).padStart(14, "0");
@@ -133,8 +133,11 @@ test("two overlapping runs issue one invoice, one line and one reminder; stale d
       addDays(day, 7),
     );
     assert.equal(db.Invoices[0].fields.Status, "Overdue");
-    assert.ok(db.Invoices[0].fields["Last Reminder At"]);
+    assert.equal(db.Invoices[0].fields["Last Reminder At"], undefined);
+    assert.equal(db.Invoices[1].fields.Status, "Draft");
+    assert.equal(db.Invoices[1].fields["Sent At"], undefined);
     assert.equal(messages.length, 2);
+    assert.match(messages[0], /not configured/i);
     assert.equal(
       messages.some((m) => m.includes("b".repeat(64))),
       false,

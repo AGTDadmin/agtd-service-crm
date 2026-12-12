@@ -118,18 +118,88 @@ test("payroll summary uses snapshots, hourly rates, and out notes", () => {
   const ada = lines.find((line) => line.employeeId === id);
   const grace = lines.find((line) => line.employeeId === other);
   assert.ok(ada);
-  assert.equal(ada.hours, 3.5);
+  assert.equal(ada.hours, 1.5);
+  assert.equal(ada.regularHours, 1.5);
+  assert.equal(ada.overtimeHours, 0);
   assert.equal(ada.unapprovedHours, 2);
-  assert.equal(ada.grossCents, 1515 + 4000);
+  assert.equal(ada.grossCents, 1515);
   assert.equal(ada.shiftsWorked, 2);
   assert.equal(ada.daysOut, 1);
   assert.ok(grace);
   assert.equal(grace.hours, 10);
-  assert.equal(grace.grossCents, 3600);
+  assert.equal(grace.grossCents, 80000);
   assert.equal(entryRate({ snapshot: 0 }, grace), 0);
   assert.equal(entryRate({ snapshot: 18 }, grace), 18);
   assert.equal(lines.some((line) => line.name === "Inactive Ian"), false);
   assert.equal(lines[0].name < lines[1].name, true);
+});
+
+test("four pay types, overtime, and covered shifts", () => {
+  const range = { start: "2026-12-07", end: "2026-12-13" };
+  const hourly = {
+    id,
+    name: "Hourly",
+    payType: "Hourly",
+    payRate: 20,
+    active: true,
+  };
+  const cleaning = {
+    id: "rec" + "C".repeat(14),
+    name: "Cleaning",
+    payType: "Per Cleaning",
+    payRate: 85,
+    active: true,
+  };
+  const daily = {
+    id: "rec" + "D".repeat(14),
+    name: "Daily",
+    payType: "Daily",
+    payRate: 100,
+    active: true,
+  };
+  const salary = {
+    id: other,
+    name: "Salary",
+    payType: "Salary",
+    payRate: 700,
+    active: true,
+  };
+  const lines = payrollSummary(
+    [hourly, cleaning, daily, salary],
+    [
+      entry({ date: "2026-12-07", hours: 45, employeeIds: [id] }),
+      entry({ date: "2026-12-08", hours: 8, employeeIds: ["rec" + "D".repeat(14)] }),
+    ],
+    [
+      shift({ date: "2026-12-07", status: "Out", employeeIds: ["rec" + "C".repeat(14)] }),
+      shift({ date: "2026-12-07", status: "Completed", employeeIds: [id], notes: "" }),
+      shift({
+        date: "2026-12-08",
+        status: "Completed",
+        employeeIds: ["rec" + "C".repeat(14)],
+        originalEmployeeId: id,
+      }),
+      shift({ date: "2026-12-09", status: "Completed", employeeIds: ["rec" + "C".repeat(14)] }),
+      shift({ date: "2026-12-10", status: "Out", employeeIds: [other] }),
+    ],
+    range,
+    { prorateSalary: true },
+  );
+  const hourLine = lines.find((line) => line.employeeId === id);
+  const cleanLine = lines.find((line) => line.payType === "Per Cleaning");
+  const dailyLine = lines.find((line) => line.payType === "Daily");
+  const salaryLine = lines.find((line) => line.payType === "Salary");
+  assert.ok(hourLine && cleanLine && dailyLine && salaryLine);
+  assert.equal(hourLine.regularHours, 40);
+  assert.equal(hourLine.overtimeHours, 5);
+  assert.equal(hourLine.grossCents, 95000);
+  assert.equal(cleanLine.shiftsWorked, 2);
+  assert.equal(cleanLine.daysOut, 1);
+  assert.equal(cleanLine.grossCents, 17000);
+  assert.equal(dailyLine.daysWorked, 1);
+  assert.equal(dailyLine.grossCents, 10000);
+  assert.equal(salaryLine.daysOut, 1);
+  assert.equal(salaryLine.grossCents, 60000);
 });
 
 test("active employees stay on the payroll sheet with zero hours", () => {
@@ -189,8 +259,11 @@ test("csv cells escape quotes, commas, and formula injection", () => {
         payType: "Hourly",
         payRate: 20,
         hours: 1.5,
+        regularHours: 1.5,
+        overtimeHours: 0,
         unapprovedHours: 0,
         shiftsWorked: 1,
+        daysWorked: 0,
         daysOut: 0,
         grossCents: 3000,
       },
@@ -205,14 +278,17 @@ test("csv cells escape quotes, commas, and formula injection", () => {
     }),
   );
   assert.equal(csv.charCodeAt(0), 0xfeff);
-  assert.match(csv, /Employee,Pay type,Pay rate,Worked hours,Unapproved hours,Shifts worked,Days out,Gross pay/);
-  assert.match(csv, /'=cmd,Hourly,20.00,1.50,0.00,1,0,30.00/);
+  assert.match(
+    csv,
+    /Employee,Pay type,Pay rate,Worked hours,Regular hours,Overtime hours,Unapproved hours,Shifts worked,Days worked,Days out,Gross pay/,
+  );
+  assert.match(csv, /'=cmd,Hourly,20.00,1.50,1.50,0.00,0.00,1,0,0,30.00/);
   assert.match(csv, /Time entry,Ada Lovelace,2026-12-07,1.50,20.00,30.00,Approved,"Bring, keys"/);
   assert.match(csv, /Shift,Ada Lovelace,2026-12-08,,,,Out,Out: Sick,"North, Office"/);
   assert.equal(noDash(dayOutHelp) && noDash(grossHelp) && noDash(shiftLinkHelp), true);
 });
 
-test("day out notes use Cancelled and never an undefined Out status", () => {
+test("day out records use Out and keep a readable note", () => {
   assert.equal(outNote("Sick", "Bring keys\nOut: Late"), "Out: Sick\nBring keys");
   assert.equal(isDayOut("Out: Sick"), true);
   assert.equal(isDayOut("out: vacation"), true);
@@ -227,8 +303,8 @@ test("day out notes use Cancelled and never an undefined Out status", () => {
       previousNotes: "Bring keys",
     }),
   );
-  assert.equal(created.Status, "Cancelled");
-  assert.notEqual(created.Status, "Out");
+  assert.equal(created.Status, "Out");
+  assert.equal(created["Out Reason"], "Sick");
   assert.equal(created.Notes, "Out: Sick\nBring keys");
   assert.equal(created["Start Time"], null);
   assert.equal(created["End Time"], null);
@@ -236,7 +312,8 @@ test("day out notes use Cancelled and never an undefined Out status", () => {
   assert.deepEqual(created.Client, []);
   assert.equal("Shift" in created, false);
   const patched = encodeFields(dayOutPatch("Bring keys", "Vacation"));
-  assert.equal(patched.Status, "Cancelled");
+  assert.equal(patched.Status, "Out");
+  assert.equal(patched["Out Reason"], "Other");
   assert.equal(patched.Notes, "Out: Vacation\nBring keys");
 });
 
@@ -276,13 +353,11 @@ test("employee, shift, and time entry writes drop formulas and empty contact fie
     }),
     Entry: "formula",
     "Labor Cost": 15,
-    Shift: "formula",
   });
   assert.equal(dirty.Email, "ada@example.com");
   assert.equal(dirty.Phone, null);
   assert.equal("Entry" in dirty, false);
   assert.equal("Labor Cost" in dirty, false);
-  assert.equal("Shift" in dirty, false);
   const time = wire(
     timeEntryFields({
       date: "2026-12-12",
@@ -340,7 +415,7 @@ test("office times convert through the business timezone", () => {
   );
 });
 
-test("staff forms reject an Out status that Airtable does not define", () => {
+test("shift forms accept Out when a reason is chosen", () => {
   const shiftBase = {
     id: "",
     employee: id,
@@ -353,6 +428,10 @@ test("staff forms reject an Out status that Airtable does not define", () => {
     reason: "",
   };
   assert.equal(shiftInput.safeParse({ ...shiftBase, status: "Out" }).success, false);
+  assert.equal(
+    shiftInput.safeParse({ ...shiftBase, status: "Out", reason: "Sick" }).success,
+    true,
+  );
   assert.equal(shiftInput.safeParse({ ...shiftBase, status: "Cancelled" }).success, true);
   assert.equal(
     shiftInput.safeParse({ ...shiftBase, status: "Published", out: "on", reason: "" }).success,

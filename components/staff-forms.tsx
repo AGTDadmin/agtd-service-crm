@@ -1,9 +1,9 @@
-import { saveDayOut, saveEmployee, saveShift, saveTime } from "@/app/actions";
+import { saveEmployee, saveShift, saveTime } from "@/app/actions";
 import { Input, Select } from "./forms";
-import { arr, num, str, type Row } from "@/lib/db";
+import { arr, flag, num, str, type Row } from "@/lib/db";
 import { formatPhone } from "@/lib/format";
 import { isDayOut, outReason } from "@/lib/payroll";
-import { employeeStates, payTypes, shiftStates } from "@/lib/schema";
+import { employeeStates, loginRoles, outReasons, payTypes, shiftStates } from "@/lib/schema";
 import { isoToZonedInput } from "@/lib/zoned";
 
 const empty: Row = { id: "", fields: {} };
@@ -84,6 +84,47 @@ export function EmployeeForm({ r = empty }: { r?: Row }) {
         <Input label="Hire date" name="hireDate" type="date" value={str(r, "Hire Date")} />
       </div>
       <Notes value={str(r, "Notes")} />
+      <div className="grid2">
+        <Select
+          label="Office login"
+          name="loginEnabled"
+          options={["no", "yes"]}
+          value={flag(r, "Login Enabled") ? "yes" : "no"}
+        />
+        <label>
+          Login role
+          <select name="loginRole" defaultValue={str(r, "Login Role")}>
+            <option value="">None</option>
+            {loginRoles.map((role) => (
+              <option key={role}>{role}</option>
+            ))}
+          </select>
+        </label>
+        <Input
+          label="New office password"
+          name="password"
+          type="password"
+          autoComplete="new-password"
+        />
+        <Input
+          label="Crew PIN (4 to 6 digits)"
+          name="pin"
+          type="password"
+          inputMode="numeric"
+          pattern="[0-9]{4,6}"
+          autoComplete="new-password"
+        />
+        <Select
+          label="Clear PIN"
+          name="clearPin"
+          options={["no", "yes"]}
+          value="no"
+        />
+      </div>
+      <p className="muted">
+        {str(r, "PIN Hash") ? "A crew PIN is set." : "No crew PIN yet."}{" "}
+        {str(r, "Password Hash") ? "An office password is set." : "No office password yet."} Leave the password and PIN blank to keep them.
+      </p>
       <button>Save employee</button>
     </form>
   );
@@ -93,6 +134,7 @@ export function ShiftForm({
   r = empty,
   employees,
   clients,
+  agreements = [],
   employee,
   client,
   date,
@@ -102,24 +144,25 @@ export function ShiftForm({
   r?: Row;
   employees: Row[];
   clients: Row[];
+  agreements?: Row[];
   employee?: string;
   client?: string;
   date: string;
   zone: string;
   next: string;
 }) {
-  const out = isDayOut(str(r, "Notes"));
+  const out = str(r, "Status") === "Out" || isDayOut(str(r, "Notes"));
+  const reason = str(r, "Out Reason") || outReason(str(r, "Notes"));
   return (
     <form action={saveShift} className="card stack">
       <input type="hidden" name="id" value={r.id} />
       <input type="hidden" name="next" value={next} />
       <div className="grid2">
         <PersonChoice
-          label="Employee"
+          label="Assigned cleaner"
           name="employee"
           people={employees}
           value={arr(r, "Employee")[0] || employee}
-          required
         />
         <PersonChoice
           label="Client"
@@ -127,13 +170,34 @@ export function ShiftForm({
           people={clients}
           value={arr(r, "Client")[0] || client}
         />
+        <label>
+          Agreement
+          <select name="agreement" defaultValue={arr(r, "Agreement")[0] || ""}>
+            <option value="">None</option>
+            {agreements.map((item) => (
+              <option key={item.id} value={item.id}>
+                {str(item, "Name")}
+              </option>
+            ))}
+          </select>
+        </label>
         <Input label="Date" name="date" type="date" value={str(r, "Date") || date} required />
         <Select
           label="Status"
           name="status"
           options={shiftStates}
-          value={str(r, "Status") || "Published"}
+          value={out ? "Out" : str(r, "Status") || "Published"}
         />
+        <label>
+          Out reason
+          <select name="reason" defaultValue={outReasons.includes(reason as (typeof outReasons)[number]) ? reason : ""}>
+            <option value="">Not out</option>
+            {outReasons.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <PersonChoice label="Covering cleaner" name="cover" people={employees} />
         <Input
           label={`Start (${zone})`}
           name="start"
@@ -149,9 +213,11 @@ export function ShiftForm({
       </div>
       <label className="check">
         <input type="checkbox" name="out" defaultChecked={out} />
-        Employee is out this shift
+        Mark cleaner out for this shift
       </label>
-      <Input label="Out reason" name="reason" value={outReason(str(r, "Notes"))} />
+      <p className="muted">
+        Out shifts are unpaid. Choose a covering cleaner to put the visit on their schedule with a covering badge.
+      </p>
       <Notes value={str(r, "Notes")} />
       <button>Save shift</button>
     </form>
@@ -232,39 +298,6 @@ export function TimeForm({
       </label>
       <Notes value={str(r, "Notes")} />
       <button>Save hours</button>
-    </form>
-  );
-}
-
-export function DayOutForm({
-  employees,
-  clients,
-  employee,
-  date,
-  next,
-}: {
-  employees: Row[];
-  clients: Row[];
-  employee?: string;
-  date: string;
-  next: string;
-}) {
-  return (
-    <form action={saveDayOut} className="card stack">
-      <input type="hidden" name="next" value={next} />
-      <div className="grid2">
-        <PersonChoice
-          label="Employee"
-          name="employee"
-          people={employees}
-          value={employee}
-          required
-        />
-        <Input label="Date" name="date" type="date" value={date} required />
-        <PersonChoice label="Client" name="client" people={clients} />
-        <Input label="Reason" name="reason" required />
-      </div>
-      <button>Mark day out</button>
     </form>
   );
 }

@@ -19,7 +19,9 @@ export async function GET(request: Request) {
   const people = employees.map(rowEmployee);
   const logged = entries.map(rowEntry);
   const scheduled = shifts.map(rowShift);
-  const summary = payrollSummary(people, logged, scheduled, range);
+  const summary = payrollSummary(people, logged, scheduled, range, {
+    prorateSalary: url.searchParams.get("prorate") === "1",
+  });
   const detail = url.searchParams.get("detail") === "1";
   const csv = payrollCsv(
     summary,

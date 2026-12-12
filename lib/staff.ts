@@ -3,6 +3,7 @@ import { formatPhone } from "./format";
 import { outNote } from "./payroll";
 import {
   employeeStates,
+  outReasons,
   payTypes,
   shiftStates,
   type Field,
@@ -44,6 +45,10 @@ export function shiftFields(input: {
   notes: string;
   employeeId: string;
   clientId: string;
+  agreementId?: string;
+  originalEmployeeId?: string;
+  outReason?: string;
+  coverNote?: string;
 }): Fields {
   return {
     Date: input.date,
@@ -53,6 +58,12 @@ export function shiftFields(input: {
     Notes: input.notes,
     Employee: input.employeeId ? [input.employeeId] : [],
     Client: input.clientId ? [input.clientId] : [],
+    ...(input.agreementId ? { Agreement: [input.agreementId] } : {}),
+    ...(input.originalEmployeeId
+      ? { "Original Employee": [input.originalEmployeeId] }
+      : {}),
+    ...(input.outReason ? { "Out Reason": input.outReason } : {}),
+    ...(input.coverNote ? { "Cover Note": input.coverNote } : {}),
   };
 }
 
@@ -66,6 +77,7 @@ export function timeEntryFields(input: {
   notes: string;
   employeeId: string;
   clientId: string;
+  shiftId?: string;
 }): Fields {
   return {
     Date: input.date,
@@ -77,7 +89,12 @@ export function timeEntryFields(input: {
     Notes: input.notes,
     Employee: input.employeeId ? [input.employeeId] : [],
     Client: input.clientId ? [input.clientId] : [],
+    ...(input.shiftId ? { Shift: [input.shiftId] } : {}),
   };
+}
+
+export function knownReason(reason: string) {
+  return (outReasons as readonly string[]).includes(reason) ? reason : "Other";
 }
 
 export function dayOutFields(input: {
@@ -86,23 +103,34 @@ export function dayOutFields(input: {
   clientId: string;
   reason: string;
   previousNotes?: string;
+  coverNote?: string;
 }): Fields {
   return shiftFields({
     date: input.date,
     start: "",
     end: "",
-    status: "Cancelled",
+    status: "Out",
     notes: outNote(input.reason, input.previousNotes ?? ""),
     employeeId: input.employeeId,
     clientId: input.clientId,
+    outReason: knownReason(input.reason),
+    coverNote: input.coverNote,
   });
 }
 
-export function dayOutPatch(previousNotes: string, reason: string): Fields {
+export function dayOutPatch(previousNotes: string, reason: string, coverNote = ""): Fields {
   return {
-    Status: "Cancelled",
+    Status: "Out",
     Notes: outNote(reason, previousNotes),
+    "Out Reason": knownReason(reason),
+    ...(coverNote ? { "Cover Note": coverNote } : {}),
   };
+}
+
+export function withoutOutChoice(fields: Fields): Fields {
+  const next: Fields = { ...fields, Status: "Cancelled" };
+  delete next["Out Reason"];
+  return next;
 }
 
 export function wire(fields: Fields) {
