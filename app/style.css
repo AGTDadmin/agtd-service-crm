@@ -174,6 +174,30 @@ strong {
 .rail footer button:hover {
   background: rgba(0, 0, 0, 0.28);
 }
+.rail-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.menu-toggle {
+  display: none;
+}
+.rail-menu {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.rail-menu-inner,
+.rail-menu-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.rail-menu-body {
+  gap: 22px;
+}
 .workspace {
   max-width: 1280px;
   width: 100%;
@@ -477,25 +501,67 @@ button:disabled {
     display: block;
   }
   .rail {
-    padding: 15px;
-    gap: 12px;
+    padding: 12px 14px;
+    gap: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .rail-bar {
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .identity {
+    min-width: 0;
+    flex: 1;
+    font-size: 1rem;
+  }
+  .identity strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .menu-toggle {
+    display: inline-flex;
+    flex: none;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    background: rgba(0, 0, 0, 0.16);
+    color: #fff;
+  }
+  .menu-toggle:hover {
+    background: rgba(0, 0, 0, 0.28);
+  }
+  .rail-menu {
+    display: grid;
+    flex: none;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.24s ease;
+  }
+  .rail-menu.open {
+    grid-template-rows: 1fr;
+  }
+  .rail-menu-inner {
+    flex: none;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .rail-menu-body {
+    flex: none;
+    gap: 6px;
+    padding-top: 12px;
   }
   .rail nav {
-    display: flex;
-    overflow: auto;
-    scrollbar-width: none;
-  }
-  .rail nav::-webkit-scrollbar {
-    display: none;
+    display: grid;
+    overflow: visible;
+    gap: 4px;
   }
   .rail a {
-    padding: 5px 9px;
-    white-space: nowrap;
+    padding: 10px 12px;
+    white-space: normal;
   }
   .rail footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display: grid;
+    margin-top: 8px;
   }
   .rail footer small {
     display: none;
@@ -505,7 +571,8 @@ button:disabled {
     height: 36px;
   }
   .rail footer button {
-    padding: 4px 10px;
+    width: 100%;
+    padding: 9px 15px;
   }
   .workspace {
     padding: 20px 14px;
@@ -521,5 +588,10 @@ button:disabled {
   }
   .public {
     margin: 15px auto;
+  }
+}
+@media (max-width: 780px) and (prefers-reduced-motion: reduce) {
+  .rail-menu {
+    transition: none;
   }
 }

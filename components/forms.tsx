@@ -341,7 +341,7 @@ export function DocForm({
           <input type="hidden" name="pay" value="" />
         ) : (
           <Input
-            label="Pay link"
+            label="Payment link URL"
             type="url"
             name="pay"
             value={str(record || empty, "Pay Link")}
