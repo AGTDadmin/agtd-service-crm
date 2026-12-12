@@ -54,26 +54,62 @@ strong {
 }
 .shell {
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
   min-height: 100vh;
 }
 .rail {
-  background: #172f40;
-  color: white;
-  padding: 32px 20px;
+  position: relative;
+  isolation: isolate;
+  background-color: var(--brand);
+  color: #fff;
+  padding: 28px 16px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 22px;
+}
+.rail::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(80% 36% at 0% 0%, rgba(255, 255, 255, 0.14), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.18)),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cg fill='none' stroke='%23fff' stroke-opacity='0.2' stroke-width='1.2'%3E%3Cpath d='M-8 40L40-8M8 168L168 8M-8 110L50 52M70 168L168 70'/%3E%3C/g%3E%3Cg fill='%23fff' fill-opacity='0.13'%3E%3Ccircle cx='22' cy='28' r='3'/%3E%3Ccircle cx='86' cy='54' r='5'/%3E%3Ccircle cx='132' cy='24' r='2.2'/%3E%3Ccircle cx='48' cy='118' r='3.4'/%3E%3Ccircle cx='124' cy='108' r='6'/%3E%3Ccircle cx='36' cy='74' r='1.8'/%3E%3Ccircle cx='104' cy='146' r='2.6'/%3E%3C/g%3E%3Cg fill='none' stroke='%23fff' stroke-opacity='0.16'%3E%3Ccircle cx='108' cy='78' r='11'/%3E%3Ccircle cx='28' cy='142' r='8'/%3E%3Ccircle cx='146' cy='52' r='6'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, auto, 160px 160px;
+}
+.rail > * {
+  position: relative;
+  z-index: 1;
 }
 .rail a {
-  display: block;
-  color: #dce7eb;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
   padding: 9px 12px;
   border-radius: 7px;
+  text-decoration: none;
+}
+.rail a:hover {
+  background: rgba(0, 0, 0, 0.16);
+  text-decoration: none;
 }
 .rail a[aria-current="page"] {
-  background: #314d60;
-  color: white;
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  box-shadow: inset 3px 0 0 #fff;
+}
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .identity {
   display: flex;
@@ -81,8 +117,34 @@ strong {
   align-items: center;
   font-size: 1.1rem;
   line-height: 1.25;
+  color: #fff;
 }
-.identity img,
+.logo-mark {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  line-height: 0;
+}
+.logo-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  /* The emblem's outer blue rim matches many brand blues and leaves a white
+     ring. Zoom slightly so the round mark ends on the artwork, not that ring. */
+  transform: scale(1.1);
+  transform-origin: center;
+}
 .brandlogo {
   width: 52px;
   height: 52px;
@@ -96,15 +158,21 @@ strong {
 }
 .rail footer {
   margin-top: auto;
-  color: #cedae0;
+  color: #fff;
   font-size: 0.8rem;
   display: grid;
   gap: 9px;
 }
+.rail footer small {
+  color: rgba(255, 255, 255, 0.9);
+}
 .rail footer button {
-  color: white;
-  border: 1px solid #607788;
-  background: transparent;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.12);
+}
+.rail footer button:hover {
+  background: rgba(0, 0, 0, 0.28);
 }
 .workspace {
   max-width: 1280px;
@@ -185,9 +253,66 @@ small {
 }
 .badge[data-status="Paid"],
 .badge[data-status="Active"],
-.badge[data-status="Accepted"] {
+.badge[data-status="Accepted"],
+.badge[data-status="Completed"],
+.badge[data-status="Approved"] {
   color: #226346;
   background: #e4f4ec;
+}
+.badge[data-status="Published"] {
+  color: #1f4e79;
+  background: #e5f0fa;
+}
+.badge[data-status="Draft"] {
+  color: #27546a;
+  background: #e9f2f4;
+}
+.badge[data-status="Inactive"],
+.badge[data-status="Not approved"] {
+  color: #3e5160;
+  background: #e6ebef;
+}
+.badge[data-status="Cancelled"],
+.badge[data-status="Out"] {
+  color: #7a3e12;
+  background: #f8ecdf;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+table.sheet {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.sheet th,
+table.sheet td {
+  padding: 10px 8px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+}
+table.sheet th {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+table.sheet td.num,
+table.sheet th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+table.sheet tr:last-child td {
+  font-weight: 700;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.inline-form label {
+  flex: 1 1 140px;
 }
 .grid2 {
   display: grid;
@@ -300,6 +425,10 @@ button:disabled {
   .rail nav {
     display: flex;
     overflow: auto;
+    scrollbar-width: none;
+  }
+  .rail nav::-webkit-scrollbar {
+    display: none;
   }
   .rail a {
     padding: 5px 9px;
@@ -313,7 +442,7 @@ button:disabled {
   .rail footer small {
     display: none;
   }
-  .identity img {
+  .logo-mark {
     width: 36px;
     height: 36px;
   }

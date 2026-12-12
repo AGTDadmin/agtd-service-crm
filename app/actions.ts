@@ -20,7 +20,17 @@ import * as v from "@/lib/validation";
 import { today } from "@/lib/schedule";
 import { sendDoc } from "@/lib/billing";
 import { rowFigures } from "@/lib/documents";
-import { breakdown } from "@/lib/format";
+import { breakdown, formatPhone } from "@/lib/format";
+import { hoursBetween, outNote, stripOutNote } from "@/lib/payroll";
+import {
+  adminReturnPath,
+  dayOutFields,
+  dayOutPatch,
+  employeeFields,
+  shiftFields,
+  timeEntryFields,
+} from "@/lib/staff";
+import { businessZone, zonedDateTimeToIso } from "@/lib/zoned";
 const raw = (d: FormData) => Object.fromEntries(d.entries());
 const string = (d: FormData, k: string) => String(d.get(k) ?? "");
 const json = (d: FormData, k: string) => JSON.parse(string(d, k));
@@ -280,6 +290,110 @@ export async function recordPayment(d: FormData) {
     );
   });
   finish("/admin/invoices/" + p.id);
+}
+export async function saveEmployee(d: FormData) {
+  await requireAdmin();
+  const p = v.employeeInput.parse({
+    ...raw(d),
+    phone: formatPhone(string(d, "phone")),
+  });
+  const r = await exclusive(() =>
+    put(
+      "employees",
+      employeeFields({
+        name: p.name,
+        email: p.email,
+        phone: p.phone,
+        status: p.status,
+        role: p.role,
+        payType: p.payType,
+        payRate: p.payRate,
+        hireDate: p.hireDate,
+        notes: p.notes,
+      }),
+      p.id,
+    ),
+  );
+  finish("/admin/employees/" + r.id);
+}
+export async function saveShift(d: FormData) {
+  await requireAdmin();
+  const p = v.shiftInput.parse({
+    ...raw(d),
+    out: d.get("out") === "on" ? "on" : "",
+    reason: string(d, "reason"),
+  });
+  const zone = businessZone();
+  const r = await exclusive(() =>
+    put(
+      "shifts",
+      shiftFields({
+        date: p.date,
+        start: p.start ? zonedDateTimeToIso(p.start, zone) : "",
+        end: p.end ? zonedDateTimeToIso(p.end, zone) : "",
+        status: p.out === "on" ? "Cancelled" : p.status,
+        notes: p.out === "on" ? outNote(p.reason, p.notes) : stripOutNote(p.notes),
+        employeeId: p.employee,
+        clientId: p.client,
+      }),
+      p.id,
+    ),
+  );
+  finish(adminReturnPath(string(d, "next"), "/admin/schedules/" + r.id));
+}
+export async function markShiftOut(d: FormData) {
+  await requireAdmin();
+  const p = v.markOutInput.parse({
+    id: d.get("id"),
+    reason: string(d, "reason"),
+  });
+  await exclusive(async () => {
+    const current = await get("shifts", p.id);
+    await put("shifts", dayOutPatch(str(current, "Notes"), p.reason), p.id);
+  });
+  finish(adminReturnPath(string(d, "next"), "/admin/days-out"));
+}
+export async function saveDayOut(d: FormData) {
+  await requireAdmin();
+  const p = v.dayOutInput.parse(raw(d));
+  await exclusive(() =>
+    put(
+      "shifts",
+      dayOutFields({
+        date: p.date,
+        employeeId: p.employee,
+        clientId: p.client,
+        reason: p.reason,
+      }),
+    ),
+  );
+  finish(adminReturnPath(string(d, "next"), "/admin/days-out"));
+}
+export async function saveTime(d: FormData) {
+  await requireAdmin();
+  const p = v.timeInput.parse(raw(d));
+  const zone = businessZone();
+  const clockIn = p.clockIn ? zonedDateTimeToIso(p.clockIn, zone) : "";
+  const clockOut = p.clockOut ? zonedDateTimeToIso(p.clockOut, zone) : "";
+  const hours = p.hours === "" ? hoursBetween(clockIn, clockOut) : p.hours;
+  await exclusive(() =>
+    put(
+      "entries",
+      timeEntryFields({
+        date: p.date,
+        clockIn,
+        clockOut,
+        hours,
+        snapshot: p.rate === "" ? null : p.rate,
+        approved: d.get("approved") === "on",
+        notes: p.notes,
+        employeeId: p.employee,
+        clientId: p.client,
+      }),
+      p.id,
+    ),
+  );
+  finish(adminReturnPath(string(d, "next"), "/admin/hours"));
 }
 export async function setPayLink(d: FormData) {
   await requireAdmin();

@@ -136,3 +136,12 @@ export const methods = [
   "Bank Transfer",
   "Other",
 ] as const;
+export const employeeStates = ["Active", "Inactive"] as const;
+export const payTypes = ["Hourly", "Salary"] as const;
+// Shifts.Status has no Out choice. Days out use Cancelled plus a note that starts with "Out:".
+export const shiftStates = [
+  "Draft",
+  "Published",
+  "Completed",
+  "Cancelled",
+] as const;
