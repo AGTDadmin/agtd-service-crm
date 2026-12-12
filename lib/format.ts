@@ -1,3 +1,10 @@
+export function dollars(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(round2(n));
+}
+
 export function round2(n: number) {
   if (!Number.isFinite(n)) return 0;
   return Math.round(n * 100) / 100;

@@ -45,6 +45,7 @@ export function rowShift(r: Row): PayShift {
     status: str(r, "Status"),
     notes: str(r, "Notes"),
     clientId: arr(r, "Client")[0] ?? "",
+    originalEmployeeId: arr(r, "Original Employee")[0] ?? "",
   };
 }
 

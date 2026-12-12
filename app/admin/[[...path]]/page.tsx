@@ -1,5 +1,5 @@
-import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { notFound, redirect } from "next/navigation";
+import { requireOffice } from "@/lib/auth";
 import { signOut } from "@/app/actions";
 import {
   list,
@@ -21,7 +21,14 @@ import {
   frequencies,
   type Frequency,
 } from "@/lib/schedule";
-import { clientStates } from "@/lib/schema";
+import {
+  agreementStates,
+  clientStates,
+  invoiceStates,
+  quoteStates,
+} from "@/lib/schema";
+import { expectedVisitCount } from "@/lib/visits";
+import { shiftIsOut } from "@/lib/payroll";
 import { AgreementForm, ClientForm, DocForm } from "@/components/forms";
 import { DocumentView, Badge } from "@/components/document";
 import { StaffView, isStaffSection, staffSections } from "@/components/office";
@@ -89,12 +96,11 @@ function NavIcon({ name }: { name: string }) {
         <path d="M8 8h8M8 12h8M8 16h5" />
       </svg>
     );
-  if (name === "schedules" || name === "days-out")
+  if (name === "schedules" || name === "settings")
     return (
       <svg {...common}>
         <rect x="4" y="5" width="16" height="15" rx="2" />
         <path d="M8 3v4M16 3v4M4 10h16" />
-        {name === "days-out" && <path d="M9 14l6 4M15 14l-6 4" />}
       </svg>
     );
   return (
@@ -171,7 +177,7 @@ function Listing({
   );
 }
 async function Dashboard() {
-  const [clients, agreements, invoices, quotes, invoiceLines, quoteLines] =
+  const [clients, agreements, invoices, quotes, invoiceLines, quoteLines, shifts, entries, payments] =
     await Promise.all([
       list("clients"),
       list("agreements"),
@@ -179,6 +185,9 @@ async function Dashboard() {
       list("quotes"),
       list("il"),
       list("ql"),
+      list("shifts"),
+      list("entries"),
+      list("payments"),
     ]);
   const invoiceTotal = (r: Row) => rowFigures("invoices", r, invoiceLines);
   const quoteTotal = (r: Row) => rowFigures("quotes", r, quoteLines).total;
@@ -186,7 +195,7 @@ async function Dashboard() {
     end = addDays(day, 6);
   const unpaid = invoices.filter(
     (r) =>
-      ["Sent", "Overdue"].includes(str(r, "Status")) &&
+      ["Sent", "Overdue", "Partially Paid"].includes(str(r, "Status")) &&
       invoiceTotal(r).balance > 0,
   );
   const overdue = unpaid.filter(
@@ -215,7 +224,37 @@ async function Dashboard() {
         .map((p) => ({ r, day: p.day })),
     )
     .sort((a, b) => a.day.localeCompare(b.day));
+  const todays = shifts.filter(
+    (row) => str(row, "Date") === day && str(row, "Status") !== "Cancelled",
+  );
+  const unapproved = entries.filter(
+    (row) => row.fields.Approved !== true && str(row, "Clock In"),
+  );
+  const uncovered = shifts.filter((row) => {
+    if (!shiftIsOut({ status: str(row, "Status"), notes: str(row, "Notes") }))
+      return false;
+    const employeeId = arr(row, "Employee")[0];
+    return !shifts.some(
+      (other) =>
+        other.id !== row.id &&
+        str(other, "Date") === str(row, "Date") &&
+        employeeId &&
+        linked(other, "Original Employee", employeeId),
+    );
+  });
+  const month = day.slice(0, 7);
+  const collected = payments.length
+    ? payments
+        .filter((row) => str(row, "Date").startsWith(month))
+        .reduce((sum, row) => sum + num(row, "Amount"), 0)
+    : invoices
+        .filter((row) => str(row, "Paid Date").startsWith(month))
+        .reduce((sum, row) => sum + num(row, "Amount Paid"), 0);
   const metrics = [
+    ["Today's shifts", todays.length],
+    ["Unapproved hours", unapproved.length],
+    ["Uncovered shifts", uncovered.length],
+    ["Collected this month", money(collected)],
     [
       "Active clients",
       clients.filter((r) => str(r, "Status") === "Active").length,
@@ -239,6 +278,32 @@ async function Dashboard() {
           </div>
         ))}
       </div>
+      <section className="card">
+        <h2>Today's shifts</h2>
+        {todays.length ? (
+          todays.map((row) => (
+            <div key={row.id} className="listrow">
+              <a href={"/admin/schedules?shift=" + row.id}>{str(row, "Date")}</a>
+              <Badge s={str(row, "Status")} />
+            </div>
+          ))
+        ) : (
+          <p className="empty">No shifts scheduled today.</p>
+        )}
+      </section>
+      <section className="card">
+        <h2>Uncovered shifts</h2>
+        {uncovered.length ? (
+          uncovered.slice(0, 8).map((row) => (
+            <div key={row.id} className="listrow">
+              <a href={"/admin/schedules/" + row.id}>{str(row, "Date")}</a>
+              <Badge s="Out" />
+            </div>
+          ))
+        ) : (
+          <p className="empty">No uncovered shifts.</p>
+        )}
+      </section>
       <section className="card">
         <h2>Invoices going out in the next 7 days</h2>
         {due.length ? (
@@ -306,6 +371,12 @@ async function ClientDetail({ r }: { r: Row }) {
             .join(" · ")}
         </p>
         <p className="whitespace-pre-line">{str(r, "Service Address")}</p>
+        {str(r, "Access Notes") && (
+          <div>
+            <h2>Access notes</h2>
+            <p className="whitespace-pre-line">{str(r, "Access Notes")}</p>
+          </div>
+        )}
         <p className="muted whitespace-pre-line">{str(r, "Notes")}</p>
       </section>
       <section className="card stack">
@@ -380,22 +451,41 @@ export default async function Admin({
     employee?: string;
     from?: string;
     to?: string;
+    week?: string;
+    layout?: string;
+    group?: string;
+    shift?: string;
+    prorate?: string;
   }>;
 }) {
-  await requireAdmin();
+  const me = await requireOffice();
   const parts = (await params).path || [];
   const section = parts[0] ?? "";
   const id = parts[1] ?? "";
   const edit = parts[2] ?? "";
   const query = await searchParams,
     b = await brand();
+  if (section === "days-out") redirect("/admin/schedules");
+  if (
+    (section === "payroll" || section === "employees") &&
+    me.role !== "Admin"
+  )
+    redirect("/admin");
   if (
     parts.length > 3 ||
     (section && !isStaffSection(section) && !isOffice(section)) ||
     (edit && edit !== "edit") ||
     (edit &&
-      !["clients", "employees", "schedules", "hours"].includes(section)) ||
-    ((section === "payroll" || section === "days-out") && id) ||
+      ![
+        "clients",
+        "employees",
+        "schedules",
+        "hours",
+        "agreements",
+        "quotes",
+        "invoices",
+      ].includes(section)) ||
+    (section === "payroll" && id) ||
     (id && id !== "new" && !idPattern.test(id))
   )
     notFound();
@@ -410,15 +500,33 @@ export default async function Admin({
         section === "quotes" || section === "invoices"
           ? await list(section === "quotes" ? "ql" : "il")
           : [];
-      if (section === "clients")
-        rows = rows.filter(
-          (r) =>
-            (!query.status || str(r, "Status") === query.status) &&
-            [str(r, "Name"), str(r, "Contact Name"), str(r, "Email")]
-              .join(" ")
-              .toLowerCase()
-              .includes((query.q || "").toLowerCase()),
-        );
+      const clients = section === "clients" ? [] : await list("clients");
+      const needle = (query.q || "").toLowerCase();
+      const statuses =
+        section === "clients"
+          ? clientStates
+          : section === "agreements"
+            ? agreementStates
+            : section === "quotes"
+              ? quoteStates
+              : invoiceStates;
+      rows = rows.filter((row) => {
+        if (query.status && str(row, "Status") !== query.status) return false;
+        const client = clients.find((item) => linked(row, "Client", item.id));
+        const haystack = [
+          str(row, "Name"),
+          str(row, "Title"),
+          str(row, "Label"),
+          str(row, "Contact Name"),
+          str(row, "Email"),
+          str(row, "Quote Number"),
+          str(row, "Invoice Number"),
+          client ? str(client, "Name") : "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(needle);
+      });
       return (
         <>
           {heading(
@@ -428,28 +536,26 @@ export default async function Admin({
             </LinkButton>,
           )}
           <section className="card">
-            {section === "clients" && (
-              <form className="row">
-                <label>
-                  Search clients
-                  <input name="q" defaultValue={query.q} />
-                </label>
-                <label>
-                  Status
-                  <select name="status" defaultValue={query.status}>
-                    <option value="">All statuses</option>
-                    {clientStates.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </label>
-                <button>Filter</button>
-              </form>
-            )}
+            <form className="row">
+              <label>
+                Search
+                <input name="q" defaultValue={query.q} />
+              </label>
+              <label>
+                Status
+                <select name="status" defaultValue={query.status}>
+                  <option value="">All statuses</option>
+                  {statuses.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
+              <button>Filter</button>
+            </form>
             <Listing
               section={section}
               rows={rows}
-              clients={section === "clients" ? [] : await list("clients")}
+              clients={clients}
               amount={
                 section === "quotes" || section === "invoices"
                   ? (row) => rowFigures(section, row, lines).total
@@ -462,8 +568,78 @@ export default async function Admin({
     }
     const r = id === "new" ? undefined : await get(section, id);
     if (section === "clients" && r && !edit) return <ClientDetail r={r} />;
-    if ((section === "quotes" || section === "invoices") && r)
+    if (section === "agreements" && r && !edit) {
+      const mode = str(r, "Pricing Mode") || "Flat per period";
+      const frequency = str(r, "Billing Frequency");
+      const expected =
+        frequencies.includes(frequency as Frequency)
+          ? expectedVisitCount({
+              start: str(r, "Start Date"),
+              frequency: frequency as Frequency,
+              end: str(r, "End Date"),
+              today: today(),
+              serviceDays: arr(r, "Service Days"),
+            })
+          : { count: 0, start: "", end: "" };
+      return (
+        <>
+          {heading(
+            str(r, "Name"),
+            <LinkButton href={path("agreements", r.id + "/edit")}>
+              Edit agreement
+            </LinkButton>,
+          )}
+          <section className="card stack">
+            <Badge s={str(r, "Status")} />
+            <p>
+              {mode} · {money(num(r, "Price"))}
+              {mode === "Per visit" ? " per visit" : " per period"} · {frequency}
+            </p>
+            <p>
+              Expected visits this period: {expected.count}
+              {expected.start ? " (" + expected.start + " to " + expected.end + ")" : ""}
+            </p>
+            <p>Service days: {arr(r, "Service Days").join(", ") || "Unscheduled"}</p>
+            <p className="muted whitespace-pre-line">{str(r, "Notes")}</p>
+          </section>
+        </>
+      );
+    }
+    if ((section === "quotes" || section === "invoices") && r && !edit)
       return <DocumentView kind={section} r={r} admin />;
+    if ((section === "quotes" || section === "invoices") && r && edit) {
+      if (str(r, "Status") !== "Draft") redirect(path(section, r.id));
+      const lines = (await list(section === "quotes" ? "ql" : "il")).filter(
+        (line) => linked(line, section === "quotes" ? "Quote" : "Invoice", r.id),
+      );
+      return (
+        <>
+          {heading("Edit " + singular[section])}
+          <DocForm
+            kind={section}
+            clients={await list("clients")}
+            tax={b.tax}
+            terms={b.terms}
+            record={r}
+            lines={lines}
+          />
+        </>
+      );
+    }
+    const agreementRecord = section === "agreements" ? r : undefined;
+    const agreementFrequency = str(agreementRecord || { id: "", fields: {} }, "Billing Frequency");
+    const expectedLabel =
+      agreementRecord && frequencies.includes(agreementFrequency as Frequency)
+        ? String(
+            expectedVisitCount({
+              start: str(agreementRecord, "Start Date"),
+              frequency: agreementFrequency as Frequency,
+              end: str(agreementRecord, "End Date"),
+              today: today(),
+              serviceDays: arr(agreementRecord, "Service Days"),
+            }).count,
+          )
+        : "";
     return (
       <>
         {heading((r ? "Edit " : "New ") + singular[section])}
@@ -481,6 +657,7 @@ export default async function Admin({
                 : []
             }
             client={query.client}
+            expected={expectedLabel}
           />
         ) : (
           <DocForm
@@ -523,8 +700,13 @@ export default async function Admin({
               <span>{names[s]}</span>
             </a>
           ))}
-          {(Object.keys(staffSections) as (keyof typeof staffSections)[]).map(
-            (s) => (
+          {(Object.keys(staffSections) as (keyof typeof staffSections)[])
+            .filter(
+              (item) =>
+                me.role === "Admin" ||
+                (item !== "payroll" && item !== "employees"),
+            )
+            .map((s) => (
               <a
                 key={s}
                 aria-current={section === s ? "page" : undefined}
@@ -533,14 +715,16 @@ export default async function Admin({
                 <NavIcon name={s} />
                 <span>{staffSections[s]}</span>
               </a>
-            ),
+            ))}
+          {me.role === "Admin" && (
+            <a href="/settings">
+              <NavIcon name="settings" />
+              <span>Settings</span>
+            </a>
           )}
         </nav>
         <footer>
-          <small>
-            Phone PIN sign-in, accountant reports, and the client portal come
-            later.
-          </small>
+          <small>Profit and loss, accountant exports, and the client portal come later.</small>
           <form action={signOut}>
             <button>Sign out</button>
           </form>

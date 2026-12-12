@@ -1,5 +1,5 @@
 import { signIn } from "../actions";
-import { authenticated } from "@/lib/auth";
+import { session } from "@/lib/auth";
 import { tryBrand } from "@/lib/brand";
 import { redirect } from "next/navigation";
 export default async function Login({
@@ -7,7 +7,9 @@ export default async function Login({
 }: {
   searchParams: Promise<{ failed?: string }>;
 }) {
-  if (await authenticated()) redirect("/admin");
+  const current = await session();
+  if (current?.kind === "crew" || current?.role === "Crew") redirect("/crew");
+  if (current) redirect("/admin");
   const b = await tryBrand();
   return (
     <main
@@ -16,7 +18,7 @@ export default async function Login({
     >
       <form className="card stack" action={signIn}>
         <strong className="eyebrow">{b.name}</strong>
-        <h1>Owner sign in</h1>
+        <h1>Office sign in</h1>
         <label>
           Email
           <input name="email" type="email" autoComplete="username" required />

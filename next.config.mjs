@@ -2,7 +2,10 @@ export default {
   output: "standalone",
   poweredByHeader: false,
   serverExternalPackages: ["sharp"],
-  experimental: { cpus: 1 },
+  experimental: {
+    cpus: 1,
+    serverActions: { bodySizeLimit: "6mb" },
+  },
   async headers() {
     return [
       {

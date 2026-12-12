@@ -3,11 +3,14 @@ import {
   agreementStates,
   clientStates,
   employeeStates,
-  payTypes,
-  shiftStates,
-  weekdays,
-  tasks,
+  loginRoles,
   methods,
+  outReasons,
+  payTypes,
+  pricingModes,
+  shiftStates,
+  tasks,
+  weekdays,
 } from "./schema";
 import { frequencies } from "./schedule";
 export const id = z.string().regex(/^rec[a-zA-Z0-9]{14}$/);
@@ -19,7 +22,7 @@ export const date = z.iso.date(),
 const cents = (n: number) => Math.round(n * 100) / 100;
 const amount = z.coerce.number().min(0).max(1e8).transform(cents);
 const link = z.union([z.literal(""), z.httpUrl()]);
-const numeric = z.coerce.number().min(0.01).max(1e6).transform(cents);
+const numeric = z.coerce.number().min(0).max(1e6).transform(cents);
 export const client = z.object({
   id: optionalId,
   name,
@@ -30,6 +33,7 @@ export const client = z.object({
   billing: notes,
   status: z.enum(clientStates),
   notes,
+  access: z.string().max(6000).optional().default(""),
 });
 const item = z.object({
   id: optionalId,
@@ -49,7 +53,7 @@ export const agreement = z
     start: date,
     end: optionalDate,
     days: z.array(z.enum(weekdays)),
-    visits: z.coerce.number().int().min(0).max(1000),
+    pricingMode: z.enum(pricingModes).optional().default("Flat per period"),
     notes,
     items: z.array(item).max(150),
   })
@@ -69,7 +73,14 @@ export const documentInput = z
     notes,
     pay: link,
     lines: z
-      .array(z.object({ description: name, quantity: numeric, price: amount }))
+      .array(
+        z.object({
+          id: optionalId.optional().default(""),
+          description: name,
+          quantity: numeric,
+          price: amount,
+        }),
+      )
       .min(1)
       .max(150),
   })
@@ -84,6 +95,8 @@ export const payment = z.object({
   amount: z.coerce.number().positive().max(1e8).transform(cents),
   date,
   method: z.enum(methods),
+  reference: z.string().max(200).optional().default(""),
+  notes: z.string().max(2000).optional().default(""),
 });
 const localDateTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
 const optionalLocal = z.union([localDateTime, z.literal("")]);
@@ -103,28 +116,36 @@ export const employeeInput = z.object({
   payRate: amount,
   hireDate: optionalDate,
   notes,
+  loginEnabled: z.enum(["yes", "no"]).optional().default("no"),
+  loginRole: z.union([z.enum(loginRoles), z.literal("")]).optional().default(""),
+  password: z.union([z.literal(""), z.string().min(8).max(256)]).optional().default(""),
+  pin: z.union([z.literal(""), z.string().regex(/^\d{4,6}$/)]).optional().default(""),
+  clearPin: z.enum(["yes", "no"]).optional().default("no"),
 });
 export const shiftInput = z
   .object({
     id: optionalId,
-    employee: id,
+    employee: optionalId,
     client: optionalId,
+    agreement: optionalId.optional().default(""),
     date,
     start: optionalLocal,
     end: optionalLocal,
     status: z.enum(shiftStates),
     notes,
     out: z.union([z.literal("on"), z.literal("")]),
-    reason: z.string().trim().max(500),
+    reason: z.union([z.enum(outReasons), z.literal("")]),
+    cover: optionalId.optional().default(""),
   })
   .refine(
     (v) => !v.start || !v.end || v.end > v.start,
     "End time must be after start time.",
   )
   .refine(
-    (v) => v.out !== "on" || v.reason.length > 0,
-    "Add a reason for the day out.",
-  );
+    (v) => (v.out !== "on" && v.status !== "Out") || v.reason.length > 0,
+    "Choose an out reason.",
+  )
+  .refine((v) => !v.cover || v.cover !== v.employee, "Choose a different covering cleaner.");
 export const timeInput = z
   .object({
     id: optionalId,
@@ -149,14 +170,50 @@ export const timeInput = z
   );
 export const markOutInput = z.object({
   id,
-  reason: z.string().trim().min(1).max(500),
+  reason: z.enum(outReasons),
+  cover: optionalId.optional().default(""),
+  note: z.string().max(2000).optional().default(""),
 });
 export const dayOutInput = z.object({
   employee: id,
   client: optionalId,
   date,
-  reason: z.string().trim().min(1).max(500),
+  reason: z.enum(outReasons),
+});
+export const settingsInput = z.object({
+  name: z.string().trim().min(1).max(200),
+  phone: z.string().regex(/^(?:\d{3}-\d{3}-\d{4})?$/),
+  email: z.union([z.email(), z.literal("")]),
+  website: link,
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  prefix: z
+    .string()
+    .trim()
+    .regex(/^$|^[A-Za-z0-9][A-Za-z0-9-]{0,20}$/),
+  terms: z.coerce.number().int().min(0).max(365),
+  tax: z.coerce.number().min(0).max(100).transform(cents),
+});
+export const convertInput = z.object({
+  id,
+  pricingMode: z.enum(pricingModes),
+  frequency: z.enum(frequencies),
+  days: z.array(z.enum(weekdays)),
+  start: date,
+  next: date,
+  lines: z
+    .array(
+      z.object({
+        id,
+        include: z.boolean(),
+        frequency: z.enum(tasks),
+      }),
+    )
+    .max(150),
 });
 export const payPeriod = z
   .object({ from: date, to: date })
   .refine((v) => v.from <= v.to, "Check the pay period.");
+export const pinInput = z.object({
+  phone: z.string().regex(/^\d{3}-\d{3}-\d{4}$/),
+  pin: z.string().regex(/^\d{4,6}$/),
+});

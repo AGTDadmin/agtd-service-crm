@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { notFound } from "next/navigation";
-import { markShiftOut } from "@/app/actions";
-import { DayOutForm, EmployeeForm, ShiftForm, TimeForm } from "./staff-forms";
+import { approveHours, generateWeek } from "@/app/actions";
+import { EmployeeForm, ShiftForm, TimeForm } from "./staff-forms";
 import { Badge } from "./document";
-import { arr, idPattern, num, str, type Row } from "@/lib/db";
+import { arr, idPattern, linked, list, num, str, type Row } from "@/lib/db";
 import { money } from "@/lib/brand";
 import { formatPhone } from "@/lib/format";
 import { loadStaff, rowEmployee, rowEntry, rowShift } from "@/lib/payroll-data";
@@ -11,23 +11,24 @@ import {
   dayOutHelp,
   displayDay,
   grossHelp,
-  isDayOut,
   matchingPreset,
   outReason,
   parseRange,
   payrollSummary,
   periodRange,
+  shiftIsOut,
   shiftLinkHelp,
+  weekRange,
   type Preset,
 } from "@/lib/payroll";
-import { today } from "@/lib/schedule";
+import { addDays, today } from "@/lib/schedule";
+import { coverLabel, coverNameFromNote, originalNameFromNote, outLabel } from "@/lib/coverage";
 import { businessZone, formatClock } from "@/lib/zoned";
 
 export const staffSections = {
   employees: "Employees",
   schedules: "Schedules",
   hours: "Hours",
-  "days-out": "Days out",
   payroll: "Payroll",
 } as const;
 export type StaffSection = keyof typeof staffSections;
@@ -43,6 +44,11 @@ export type OfficeQuery = {
   employee?: string;
   from?: string;
   to?: string;
+  week?: string;
+  layout?: string;
+  group?: string;
+  shift?: string;
+  prorate?: string;
 };
 
 function Heading({
@@ -185,11 +191,7 @@ export async function StaffView({
     query.employee && idPattern.test(query.employee) ? query.employee : "";
   const range = parseRange(day, query.from, query.to);
   const back = withQuery(
-    section === "hours"
-      ? "/admin/hours"
-      : section === "days-out"
-        ? "/admin/days-out"
-        : "/admin/schedules",
+    section === "hours" ? "/admin/hours" : "/admin/schedules",
     range,
     employeeId,
   );
@@ -235,7 +237,6 @@ export async function StaffView({
             <p className="row">
               <a href={"/admin/schedules/new?employee=" + row.id}>Add shift</a>
               <a href={"/admin/hours/new?employee=" + row.id}>Log hours</a>
-              <a href={"/admin/days-out?employee=" + row.id}>Mark a day out</a>
             </p>
           </section>
           <section className="card">
@@ -301,6 +302,25 @@ export async function StaffView({
   }
 
   if (section === "schedules") {
+    const agreements = await list("agreements");
+    const layout = query.layout === "list" ? "list" : "grid";
+    const group = query.group === "day" ? "day" : "employee";
+    const focus =
+      query.week && /^\d{4}-\d{2}-\d{2}$/.test(query.week) ? query.week : range.start;
+    const week = weekRange(focus);
+    const href = (target = week.start, extra: Record<string, string> = {}) => {
+      const span = weekRange(target);
+      const params = new URLSearchParams({
+        week: span.start,
+        from: span.start,
+        to: span.end,
+        layout: extra.layout || layout,
+        group: extra.group || group,
+      });
+      if (employeeId) params.set("employee", employeeId);
+      if (extra.shift) params.set("shift", extra.shift);
+      return "/admin/schedules?" + params.toString();
+    };
     if (id) {
       const row = id === "new" ? undefined : findRow(shifts, id);
       return (
@@ -308,79 +328,162 @@ export async function StaffView({
           {Heading({
             title: row ? "Edit shift" : "New shift",
             action: (
-              <a className="btn secondary" href={back}>
+              <a className="btn secondary" href={href()}>
                 Back to schedules
               </a>
             ),
           })}
           <div className="stack">
-          <p className="muted">{shiftLinkHelp}</p>
-          <p className="muted">{dayOutHelp}</p>
-          <ShiftForm
-            r={row}
-            employees={roster}
-            clients={clientRows}
-            employee={employeeId}
-            client={query.client}
-            date={day}
-            zone={zone}
-            next={back}
-          />
+            <p className="muted">{shiftLinkHelp}</p>
+            <p className="muted">{dayOutHelp}</p>
+            <ShiftForm
+              r={row}
+              employees={roster}
+              clients={clientRows}
+              agreements={agreements}
+              employee={employeeId}
+              client={query.client}
+              date={day}
+              zone={zone}
+              next={href()}
+            />
           </div>
         </>
       );
     }
-    const rows = shifts
+    const days = Array.from({ length: 7 }, (_, index) => addDays(week.start, index));
+    const weekShifts = shifts
       .filter((row) => {
         const date = str(row, "Date");
-        return (
-          date >= range.start &&
-          date <= range.end &&
-          (!employeeId || arr(row, "Employee").includes(employeeId))
-        );
+        return date >= week.start && date <= week.end && (!employeeId || arr(row, "Employee").includes(employeeId));
       })
-      .sort(
-        (a, b) =>
-          str(a, "Date").localeCompare(str(b, "Date")) ||
-          str(a, "Start Time").localeCompare(str(b, "Start Time")),
-      );
+      .sort((a, b) => str(a, "Start Time").localeCompare(str(b, "Start Time")));
+    const open =
+      query.shift && idPattern.test(query.shift)
+        ? shifts.find((row) => row.id === query.shift)
+        : undefined;
+    const peopleRows = [
+      ...roster,
+      { id: "", fields: { Name: "Unassigned" } } as Row,
+    ];
     return (
       <>
         {Heading({
           title: "Schedules",
           action: (
-            <a className="btn" href={withQuery("/admin/schedules/new", range, employeeId)}>
+            <a className="btn" href={"/admin/schedules/new?from=" + week.start}>
               Add shift
             </a>
           ),
         })}
         <section className="card stack">
           <p>
-            {displayDay(range.start)} to {displayDay(range.end)}. Weeks run Monday through Sunday.
+            {displayDay(week.start)} to {displayDay(week.end)}. Weeks run Monday through Sunday.
           </p>
-          <RangeLinks
-            base="/admin/schedules"
-            day={day}
-            start={range.start}
-            end={range.end}
-            employee={employeeId}
-          />
-          <RangeForm
-            start={range.start}
-            end={range.end}
-            employee={employeeId}
-            employees={roster}
-          />
+          <div className="row">
+            <a className="btn secondary" href={href(addDays(week.start, -7))}>
+              Previous week
+            </a>
+            <a className="btn secondary" href={href(weekRange(day).start)}>
+              Today
+            </a>
+            <a className="btn secondary" href={href(addDays(week.start, 7))}>
+              Next week
+            </a>
+            <a className="btn secondary" href={href(week.start, { group: group === "day" ? "employee" : "day" })}>
+              Group by {group === "day" ? "employee" : "day"}
+            </a>
+            <a className="btn secondary" href={href(week.start, { layout: layout === "list" ? "grid" : "list" })}>
+              {layout === "list" ? "Week grid" : "List"}
+            </a>
+          </div>
+          <form action={generateWeek}>
+            <input type="hidden" name="week" value={week.start} />
+            <button>Generate week from agreements</button>
+          </form>
           <p className="muted">{shiftLinkHelp}</p>
-          <ShiftList
-            rows={rows}
-            employees={roster}
-            clients={clientRows}
-            zone={zone}
-            next={back}
-            empty="No shifts in this period."
-          />
+          <p className="muted">{dayOutHelp}</p>
+          {layout === "list" ? (
+            <ShiftList
+              rows={weekShifts}
+              employees={roster}
+              clients={clientRows}
+              zone={zone}
+              next={href()}
+              empty="No shifts this week."
+            />
+          ) : group === "day" ? (
+            <div className="week days">
+              {days.map((date) => (
+                <div key={date} className="cell">
+                  <strong>{displayDay(date)}</strong>
+                  {weekShifts
+                    .filter((row) => str(row, "Date") === date)
+                    .map((row) => (
+                      <a key={row.id} className="chip" data-status={shiftIsOut(rowShiftLite(row)) ? "Out" : str(row, "Status")} href={href(week.start, { shift: row.id })}>
+                        {shiftChip(row, roster, clientRows, weekShifts)}
+                      </a>
+                    ))}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="week">
+              <div />
+              {days.map((date) => (
+                <div key={date} className="dayhead">
+                  {displayDay(date)}
+                </div>
+              ))}
+              {peopleRows.map((person) => (
+                <Fragment key={person.id || "none"}>
+                  <strong>{str(person, "Name")}</strong>
+                  {days.map((date) => (
+                    <div key={date} className="cell">
+                      {weekShifts
+                        .filter((row) => {
+                          const assigned = arr(row, "Employee");
+                          const mine = person.id
+                            ? assigned.includes(person.id)
+                            : assigned.length === 0;
+                          return mine && str(row, "Date") === date;
+                        })
+                        .map((row) => (
+                          <a
+                            key={row.id}
+                            className="chip"
+                            data-status={shiftIsOut(rowShiftLite(row)) ? "Out" : str(row, "Status")}
+                            href={href(week.start, { shift: row.id })}
+                          >
+                            {shiftChip(row, roster, clientRows, weekShifts)}
+                          </a>
+                        ))}
+                    </div>
+                  ))}
+                </Fragment>
+              ))}
+            </div>
+          )}
         </section>
+        {open && (
+          <dialog open className="modal">
+            <div className="card stack">
+              <div className="row">
+                <h2>Shift</h2>
+                <a href={href()}>Close</a>
+              </div>
+              <ShiftForm
+                r={open}
+                employees={roster}
+                clients={clientRows}
+                agreements={agreements}
+                date={str(open, "Date")}
+                zone={zone}
+                next={href()}
+              />
+            </div>
+          </dialog>
+        )}
       </>
     );
   }
@@ -448,6 +551,12 @@ export async function StaffView({
             employee={employeeId}
             employees={roster}
           />
+          <form action={approveHours}>
+            <input type="hidden" name="from" value={range.start} />
+            <input type="hidden" name="to" value={range.end} />
+            <input type="hidden" name="next" value={back} />
+            <button type="submit">Approve all hours</button>
+          </form>
           <HourList
             rows={rows}
             employees={roster}
@@ -460,119 +569,6 @@ export async function StaffView({
     );
   }
 
-  if (section === "days-out") {
-    const upcoming = shifts
-      .filter((row) => {
-        const date = str(row, "Date");
-        const status = str(row, "Status");
-        return (
-          date >= range.start &&
-          date <= range.end &&
-          !isDayOut(str(row, "Notes")) &&
-          (status === "Draft" || status === "Published") &&
-          (!employeeId || arr(row, "Employee").includes(employeeId))
-        );
-      })
-      .sort((a, b) => str(a, "Date").localeCompare(str(b, "Date")));
-    const recorded = shifts
-      .filter((row) => {
-        const date = str(row, "Date");
-        return (
-          date >= range.start &&
-          date <= range.end &&
-          isDayOut(str(row, "Notes")) &&
-          (!employeeId || arr(row, "Employee").includes(employeeId))
-        );
-      })
-      .sort((a, b) => str(b, "Date").localeCompare(str(a, "Date")));
-    return (
-      <>
-        {Heading({ title: "Days out" })}
-        <div className="stack">
-        <p className="muted">{dayOutHelp}</p>
-        <h2>Mark a day out</h2>
-        <DayOutForm
-          employees={roster}
-          clients={clientRows}
-          employee={employeeId}
-          date={day}
-          next={back}
-        />
-        <section className="card stack">
-          <h2>Scheduled shifts</h2>
-          <p>Mark a published or draft shift out without leaving this page.</p>
-          <RangeLinks
-            base="/admin/days-out"
-            day={day}
-            start={range.start}
-            end={range.end}
-            employee={employeeId}
-          />
-          <RangeForm
-            start={range.start}
-            end={range.end}
-            employee={employeeId}
-            employees={roster}
-          />
-          {upcoming.length ? (
-            upcoming.map((row) => (
-              <div className="listrow" key={row.id}>
-                <div>
-                  <a href={"/admin/schedules/" + row.id}>{displayDay(str(row, "Date"))}</a>
-                  <small>
-                    {[
-                      namesFor(roster, arr(row, "Employee")) || "Unassigned",
-                      namesFor(clientRows, arr(row, "Client")),
-                      str(row, "Status"),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                </div>
-                <form action={markShiftOut} className="inline-form">
-                  <input type="hidden" name="id" value={row.id} />
-                  <input type="hidden" name="next" value={back} />
-                  <label>
-                    Out reason
-                    <input name="reason" required maxLength={500} />
-                  </label>
-                  <button className="secondary">Mark out</button>
-                </form>
-              </div>
-            ))
-          ) : (
-            <p className="empty">No open shifts in this period.</p>
-          )}
-        </section>
-        <section className="card">
-          <h2>Recorded days out</h2>
-          {recorded.length ? (
-            <div className="listing">
-              {recorded.map((row) => (
-                <div className="listrow" key={row.id}>
-                  <div>
-                    <a href={"/admin/schedules/" + row.id}>{displayDay(str(row, "Date"))}</a>
-                    <small>
-                      {[
-                        namesFor(roster, arr(row, "Employee")) || "Unassigned",
-                        outReason(str(row, "Notes")),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                  </div>
-                  <Badge s="Out" />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="empty">No days out in this period.</p>
-          )}
-        </section>
-        </div>
-      </>
-    );
-  }
 
   const people = employees.map(rowEmployee);
   const summary = payrollSummary(
@@ -580,6 +576,7 @@ export async function StaffView({
     entries.map(rowEntry),
     shifts.map(rowShift),
     range,
+    { prorateSalary: query.prorate === "1" },
   );
   const totals = summary.reduce(
     (sum, line) => ({
@@ -601,13 +598,28 @@ export async function StaffView({
         <RangeLinks base="/admin/payroll" day={day} start={range.start} end={range.end} />
         <RangeForm start={range.start} end={range.end} />
         <p className="muted">{grossHelp}</p>
+        <form className="row" method="get">
+          <input type="hidden" name="from" value={range.start} />
+          <input type="hidden" name="to" value={range.end} />
+          <label className="check">
+            <input type="checkbox" name="prorate" value="1" defaultChecked={query.prorate === "1"} />
+            Prorate salary for out days
+          </label>
+          <button>Apply</button>
+        </form>
         <div className="row">
-          <a className="btn" href={csv}>
+          <a className="btn" href={csv + (query.prorate === "1" ? "&prorate=1" : "")}>
             Download payroll CSV
           </a>
-          <a className="btn secondary" href={csv + "&detail=1"}>
+          <a className="btn secondary" href={csv + "&detail=1" + (query.prorate === "1" ? "&prorate=1" : "")}>
             Download CSV with details
           </a>
+          <form action={approveHours}>
+            <input type="hidden" name="from" value={range.start} />
+            <input type="hidden" name="to" value={range.end} />
+            <input type="hidden" name="next" value={"/admin/payroll?from=" + range.start + "&to=" + range.end + (query.prorate === "1" ? "&prorate=1" : "")} />
+            <button type="submit">Approve all hours</button>
+          </form>
         </div>
         {summary.length ? (
           <div className="table-wrap">
@@ -616,8 +628,10 @@ export async function StaffView({
                 <tr>
                   <th>Employee</th>
                   <th className="num">Pay rate</th>
-                  <th className="num">Worked hours</th>
-                  <th className="num">Shifts worked</th>
+                  <th className="num">Regular hours</th>
+                  <th className="num">Overtime hours</th>
+                  <th className="num">Shifts</th>
+                  <th className="num">Days worked</th>
                   <th className="num">Days out</th>
                   <th className="num">Gross pay</th>
                 </tr>
@@ -631,28 +645,27 @@ export async function StaffView({
                     </td>
                     <td className="num">{money(line.payRate)}</td>
                     <td className="num">
-                      {line.hours.toFixed(2)}
+                      {line.regularHours.toFixed(2)}
                       {line.unapprovedHours > 0 && (
                         <small className="block">
                           {line.unapprovedHours.toFixed(2)} not approved
                         </small>
                       )}
                     </td>
+                    <td className="num">{line.overtimeHours.toFixed(2)}</td>
                     <td className="num">{line.shiftsWorked}</td>
+                    <td className="num">{line.daysWorked}</td>
                     <td className="num">{line.daysOut}</td>
-                    <td className="num">
-                      {money(line.grossCents / 100)}
-                      {line.payType === "Salary" && line.hours > 0 && line.grossCents === 0 && (
-                        <small className="block">Add a pay rate snapshot on the time entry.</small>
-                      )}
-                    </td>
+                    <td className="num">{money(line.grossCents / 100)}</td>
                   </tr>
                 ))}
                 <tr>
                   <td>Total</td>
                   <td className="num" />
                   <td className="num">{(totals.hours / 100).toFixed(2)}</td>
+                  <td className="num" />
                   <td className="num">{totals.shifts}</td>
+                  <td className="num" />
                   <td className="num">{totals.out}</td>
                   <td className="num">{money(totals.gross / 100)}</td>
                 </tr>
@@ -667,6 +680,35 @@ export async function StaffView({
       </section>
     </>
   );
+}
+
+function rowShiftLite(row: Row) {
+  return { status: str(row, "Status"), notes: str(row, "Notes") };
+}
+
+function shiftChip(row: Row, employees: Row[], clients: Row[], all: Row[]) {
+  const employeeId = arr(row, "Employee")[0] || "";
+  const coverShift = all.find(
+    (item) =>
+      item.id !== row.id &&
+      str(item, "Date") === str(row, "Date") &&
+      employeeId &&
+      linked(item, "Original Employee", employeeId),
+  );
+  const coverName =
+    (coverShift && namesFor(employees, arr(coverShift, "Employee"))) ||
+    coverNameFromNote(str(row, "Cover Note"));
+  if (shiftIsOut(rowShiftLite(row)))
+    return outLabel(str(row, "Out Reason") || outReason(str(row, "Notes")), coverName);
+  const originalId = arr(row, "Original Employee")[0];
+  const original =
+    (originalId && namesFor(employees, [originalId])) ||
+    originalNameFromNote(str(row, "Cover Note"));
+  const client = namesFor(clients, arr(row, "Client"));
+  if (original) return [client, coverLabel(original)].filter(Boolean).join(" · ");
+  return [namesFor(employees, arr(row, "Employee")) || "Unassigned", client]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function ShiftList({
@@ -690,7 +732,7 @@ function ShiftList({
       {rows.map((row) => {
         const start = formatClock(str(row, "Start Time"), zone);
         const end = formatClock(str(row, "End Time"), zone);
-        const out = isDayOut(str(row, "Notes"));
+        const out = shiftIsOut(rowShiftLite(row));
         return (
           <div className="listrow" key={row.id}>
             <div>
@@ -706,20 +748,7 @@ function ShiftList({
                   .join(" · ")}
               </small>
             </div>
-            <div className="stack">
-              <Badge s={out ? "Out" : str(row, "Status")} />
-              {!out && (str(row, "Status") === "Draft" || str(row, "Status") === "Published") && (
-                <form action={markShiftOut} className="inline-form">
-                  <input type="hidden" name="id" value={row.id} />
-                  <input type="hidden" name="next" value={next} />
-                  <label>
-                    Out reason
-                    <input name="reason" required maxLength={500} />
-                  </label>
-                  <button className="secondary">Mark out</button>
-                </form>
-              )}
-            </div>
+            <Badge s={out ? "Out" : str(row, "Status")} />
           </div>
         );
       })}

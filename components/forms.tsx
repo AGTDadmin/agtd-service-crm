@@ -1,5 +1,5 @@
 import { saveClient, saveAgreement, createDocument } from "@/app/actions";
-import { weekdays, clientStates, agreementStates } from "@/lib/schema";
+import { weekdays, clientStates, agreementStates, pricingModes } from "@/lib/schema";
 import { frequencies, today, addDays } from "@/lib/schedule";
 import { arr, str, num, type Row } from "@/lib/db";
 import { formatPhone } from "@/lib/format";
@@ -23,6 +23,8 @@ export function Input({
   max?: string;
   pattern?: string;
   placeholder?: string;
+  inputMode?: "numeric" | "text" | "email" | "tel";
+  autoComplete?: string;
 }) {
   return (
     <label>
@@ -137,6 +139,14 @@ export function ClientForm({ r = empty }: { r?: Row }) {
         name="billing"
         value={str(r, "Billing Address")}
       />
+      <Notes
+        label="Access notes"
+        name="access"
+        value={str(r, "Access Notes")}
+      />
+      <p className="muted">
+        Door codes, alarm codes, keys, and pets. Crew can see this on the job. It is never printed on a quote or invoice.
+      </p>
       <Notes value={str(r, "Notes")} />
       <button>Save client</button>
     </form>
@@ -147,11 +157,13 @@ export function AgreementForm({
   items,
   clients,
   client,
+  expected = "",
 }: {
   r?: Row;
   items: Row[];
   clients: Row[];
   client?: string;
+  expected?: string;
 }) {
   return (
     <form action={saveAgreement} className="card stack">
@@ -170,8 +182,14 @@ export function AgreementForm({
           options={agreementStates}
           value={str(r, "Status")}
         />
+        <Select
+          label="Pricing mode"
+          options={pricingModes}
+          name="pricingMode"
+          value={str(r, "Pricing Mode") || "Flat per period"}
+        />
         <Input
-          label="Price per billing period ($)"
+          label="Price ($)"
           type="number"
           min="0"
           step=".01"
@@ -184,13 +202,6 @@ export function AgreementForm({
           options={frequencies}
           name="frequency"
           value={str(r, "Billing Frequency")}
-        />
-        <Input
-          label="Visits per billing period"
-          type="number"
-          min="0"
-          name="visits"
-          value={num(r, "Visits Per Period")}
         />
         {(
           [
@@ -225,6 +236,10 @@ export function AgreementForm({
           ))}
         </div>
       </fieldset>
+      <p className="muted">
+        Flat per period uses Price as the charge for the whole billing period. Per visit uses Price as the rate for each service day in that period.
+        {expected ? " Expected visits this period: " + expected + "." : ""}
+      </p>
       <Notes value={str(r, "Notes")} />
       <Editor
         items
@@ -249,22 +264,40 @@ export function DocForm({
   client,
   tax,
   terms,
+  record,
+  lines = [],
 }: {
   kind: "quotes" | "invoices";
   clients: Row[];
   client?: string;
   tax: number;
   terms: number;
+  record?: Row;
+  lines?: Row[];
 }) {
   const quote = kind === "quotes";
+  const editing = Boolean(record?.id);
+  const storedTax = record ? num(record, "Tax Rate") : tax;
   return (
     <form className="card stack" action={createDocument}>
       <input type="hidden" name="kind" value={kind} />
-      <input type="hidden" name="request" value={randomToken()} />
+      {editing ? (
+        <input type="hidden" name="id" value={record?.id} />
+      ) : (
+        <input type="hidden" name="request" value={randomToken()} />
+      )}
       <div className="grid2">
-        <ClientChoice clients={clients} value={client} />
+        <ClientChoice
+          clients={clients}
+          value={arr(record || empty, "Client")[0] || client}
+        />
         {quote ? (
-          <Input label="Quote title" name="title" required />
+          <Input
+            label="Quote title"
+            name="title"
+            value={str(record || empty, "Title")}
+            required
+          />
         ) : (
           <input type="hidden" name="title" value="" />
         )}
@@ -272,14 +305,17 @@ export function DocForm({
           label="Issue date"
           type="date"
           name="issue"
-          value={today()}
+          value={str(record || empty, "Issue Date") || today()}
           required
         />
         <Input
           label={quote ? "Valid until" : "Due date"}
           type="date"
           name="until"
-          value={addDays(today(), terms)}
+          value={
+            str(record || empty, quote ? "Valid Until" : "Due Date") ||
+            addDays(today(), terms)
+          }
           required
         />
         <Input
@@ -289,13 +325,14 @@ export function DocForm({
           max="100"
           step=".01"
           name="tax"
-          value={Math.round(tax * 10000) / 100}
+          value={Math.round(storedTax * 10000) / 100}
         />
         {quote ? (
           <Select
             label="Proposed billing frequency"
             options={frequencies}
             name="frequency"
+            value={str(record || empty, "Proposed Billing Frequency") || "Monthly"}
           />
         ) : (
           <input type="hidden" name="frequency" value="Monthly" />
@@ -303,12 +340,26 @@ export function DocForm({
         {quote ? (
           <input type="hidden" name="pay" value="" />
         ) : (
-          <Input label="Pay link" type="url" name="pay" />
+          <Input
+            label="Pay link"
+            type="url"
+            name="pay"
+            value={str(record || empty, "Pay Link")}
+          />
         )}
       </div>
-      <Editor />
-      {quote ? <Notes /> : <input type="hidden" name="notes" value="" />}
-      <button>Save draft</button>
+      <Editor
+        initial={lines.map((line) => ({
+          id: line.id,
+          description: str(line, "Description"),
+          area: "",
+          frequency: "",
+          quantity: String(num(line, "Quantity")),
+          price: num(line, "Unit Price").toFixed(2),
+        }))}
+      />
+      <Notes value={str(record || empty, "Notes")} />
+      <button>{editing ? "Save changes" : "Save draft"}</button>
     </form>
   );
 }

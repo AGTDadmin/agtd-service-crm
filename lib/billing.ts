@@ -15,7 +15,9 @@ import {
   type Fields,
 } from "./db";
 import { documentData, pdf, rowFigures, type Kind } from "./documents";
-import { emailProvider } from "./email";
+import { emailProvider, realEmail } from "./email";
+import { invoiceLine } from "./visits";
+import { createSquareLink, squareConfigured } from "./square";
 import { frequencies, periods, today, addDays, reminderDue } from "./schedule";
 import { issueOnce } from "./occurrence";
 import { z } from "zod";
@@ -27,10 +29,38 @@ export function publicUrl(kind: Kind, r: Row) {
 }
 export async function sendDoc(kind: Kind, r: Row, reminder = false) {
   if (!reminder && str(r, "Sent At")) return;
-  const d = await documentData(kind, r);
+  let current = r;
+  if (
+    kind === "invoices" &&
+    squareConfigured() &&
+    !str(current, "Pay Link") &&
+    !reminder
+  ) {
+    const preview = await documentData(kind, current);
+    const cents = Math.round(preview.totals.balance * 100);
+    if (cents > 0) {
+      const link = await createSquareLink({
+        invoiceId: current.id,
+        label: preview.label,
+        amountCents: cents,
+        redirectUrl: publicUrl(kind, current),
+      });
+      current = await put(
+        "invoices",
+        { "Pay Link": link.url, "Square Payment Link ID": link.id },
+        current.id,
+      );
+    }
+  }
+  const stamp = new Date().toISOString();
+  if (!realEmail()) {
+    if (reminder) return;
+    await put(kind, { "Sent At": stamp, Status: "Sent" }, current.id);
+    return;
+  }
+  const d = await documentData(kind, current);
   const to = z.email().parse(str(d.client, "Email"));
   if (!d.lines.length) throw Error("Add a line before sending.");
-  const stamp = new Date().toISOString();
   const subject =
     (reminder ? "Payment reminder: " : "") + d.label + " from " + d.b.name;
   const msg = {
@@ -40,7 +70,7 @@ export async function sendDoc(kind: Kind, r: Row, reminder = false) {
       "View your " +
       (kind === "quotes" ? "quote" : "invoice") +
       ": " +
-      publicUrl(kind, r),
+      publicUrl(kind, current),
     attachment: {
       name: d.label.replace(/[^a-z0-9-]/gi, "_") + ".pdf",
       bytes: await pdf(d),
@@ -49,9 +79,9 @@ export async function sendDoc(kind: Kind, r: Row, reminder = false) {
   const provider = emailProvider();
   provider.checkReady?.();
   // Reserve reminder before delivery. A lost acknowledgement must not trigger a duplicate reminder.
-  if (reminder) await put(kind, { "Last Reminder At": stamp }, r.id);
+  if (reminder) await put(kind, { "Last Reminder At": stamp }, current.id);
   await provider.send(msg);
-  if (!reminder) await put(kind, { "Sent At": stamp, Status: "Sent" }, r.id);
+  if (!reminder) await put(kind, { "Sent At": stamp, Status: "Sent" }, current.id);
 }
 export async function cron() {
   const day = today(),
@@ -59,6 +89,26 @@ export async function cron() {
   const failures: { id: string; reason: string }[] = [];
   let issued = 0,
     reminders = 0;
+  let live = false;
+  try {
+    live = realEmail();
+  } catch (error) {
+    return {
+      issued,
+      reminders,
+      failures: [
+        {
+          id: "email",
+          reason: error instanceof Error ? error.message : "Email is not configured.",
+        },
+      ],
+      email: "not-configured",
+    };
+  }
+  if (!live)
+    console.info(
+      "[invoices] Real email is not configured. Recurring invoices were left as drafts and reminders were not sent.",
+    );
   const agreements = await list("agreements");
   const invoices = await list("invoices");
   for (const a of agreements.filter((r) => str(r, "Status") === "Active")) {
@@ -106,14 +156,35 @@ export async function cron() {
           },
           complete: async (r) => {
             if (str(r, "Status") !== "Draft" || str(r, "Sent At")) return;
-            if (!(await list("il")).some((l) => linked(l, "Invoice", r.id)))
+            if (!(await list("il")).some((l) => linked(l, "Invoice", r.id))) {
+              const mode = str(a, "Pricing Mode");
+              const cancelled =
+                mode === "Per visit"
+                  ? (await list("shifts"))
+                      .filter(
+                        (shift) =>
+                          linked(shift, "Agreement", a.id) &&
+                          str(shift, "Status") === "Cancelled",
+                      )
+                      .map((shift) => str(shift, "Date"))
+                  : [];
+              const line = invoiceLine({
+                mode,
+                name: str(a, "Name"),
+                price: num(a, "Price"),
+                periodStart: p.day,
+                periodEnd: p.last,
+                serviceDays: arr(a, "Service Days"),
+                cancelledDates: cancelled,
+              });
               await put("il", {
                 Invoice: [r.id],
-                Description:
-                  str(a, "Name") + " (" + p.day + " to " + p.last + ")",
-                Quantity: 1,
-                "Unit Price": num(a, "Price"),
+                Description: line.description,
+                Quantity: line.quantity,
+                "Unit Price": line.unitPrice,
               });
+            }
+            if (!live) return;
             await sendDoc("invoices", await get("invoices", r.id));
           },
           advance: async () => {
@@ -132,16 +203,16 @@ export async function cron() {
   const invoiceLines = await list("il");
   for (const r of await list("invoices")) {
     if (
-      !["Sent", "Overdue"].includes(str(r, "Status")) ||
+      !["Sent", "Overdue", "Partially Paid"].includes(str(r, "Status")) ||
       !str(r, "Due Date") ||
       str(r, "Due Date") >= day ||
       rowFigures("invoices", r, invoiceLines).balance <= 0
     )
       continue;
     try {
-      if (str(r, "Status") !== "Overdue")
+      if (str(r, "Status") === "Sent" && num(r, "Amount Paid") <= 0)
         await put("invoices", { Status: "Overdue" }, r.id);
-      if (reminderDue(str(r, "Last Reminder At"))) {
+      if (live && reminderDue(str(r, "Last Reminder At"))) {
         await sendDoc("invoices", r, true);
         reminders++;
       }
@@ -149,5 +220,5 @@ export async function cron() {
       failures.push({ id: r.id, reason: "Reminder or status update failed." });
     }
   }
-  return { issued, reminders, failures };
+  return { issued, reminders, failures, email: live ? "live" : "not-configured" };
 }

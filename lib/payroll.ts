@@ -2,13 +2,13 @@ import { round2 } from "./format";
 import { addDays } from "./schedule";
 
 export const dayOutHelp =
-  "Airtable has no Out choice on shifts. Marking someone out sets Status to Cancelled and saves the reason in Notes, starting with Out:. An Out choice can be added to that field later if you want days out kept separate from other cancellations.";
+  "Marking a cleaner out sets Status to Out and stores the reason. If this base has no Out choice yet, the shift is saved as Cancelled with a note that starts with Out: so the cleaner is not paid.";
 
 export const grossHelp =
-  "Gross pay is calculated in this office from hours times rate. Each time entry uses its pay rate snapshot when one is saved. Otherwise an hourly employee uses their pay rate. A salary amount is not multiplied by hours. The Airtable Labor Cost field is a whole-dollar formula, so it is not used.";
+  "Hourly pay uses approved hours. Time over 40 hours in a Monday-Sunday week is paid at 1.5x. A snapshot rate is used when one is saved. Per cleaning pays the rate for each completed shift, including covered shifts. Daily pay is the rate for each worked day, skipping days marked out. Salary pays the rate for the pay period. Out shifts are unpaid. The Airtable Labor Cost field is a whole-dollar formula, so it is not used.";
 
 export const shiftLinkHelp =
-  "Shifts link to an employee and a client. The shift table does not link to a service agreement.";
+  "Shifts link to an employee, a client, and a service agreement when that field exists on the base.";
 
 export type PayEmployee = {
   id: string;
@@ -38,6 +38,7 @@ export type PayShift = {
   status: string;
   notes: string;
   clientId: string;
+  originalEmployeeId?: string;
 };
 
 export type PayrollLine = {
@@ -46,8 +47,11 @@ export type PayrollLine = {
   payType: string;
   payRate: number;
   hours: number;
+  regularHours: number;
+  overtimeHours: number;
   unapprovedHours: number;
   shiftsWorked: number;
+  daysWorked: number;
   daysOut: number;
   grossCents: number;
 };
@@ -84,6 +88,10 @@ export function stripOutNote(notes: string) {
 
 export function isDayOut(notes: string) {
   return notes.split(/\n/).some((line) => /^out\s*:/i.test(line.trim()));
+}
+
+export function shiftIsOut(shift: Pick<PayShift, "status" | "notes">) {
+  return shift.status === "Out" || isDayOut(shift.notes);
 }
 
 export function outReason(notes: string) {
@@ -187,11 +195,20 @@ export function displayDay(day: string) {
   }).format(new Date(day + "T12:00:00Z"));
 }
 
+function inclusiveDays(start: string, end: string) {
+  if (!start || !end || end < start) return 0;
+  let count = 0;
+  for (let day = start; day <= end && count < 4000; day = addDays(day, 1))
+    count += 1;
+  return count;
+}
+
 export function payrollSummary(
   employees: PayEmployee[],
   entries: PayEntry[],
   shifts: PayShift[],
   range: { start: string; end: string },
+  options?: { prorateSalary?: boolean },
 ): PayrollLine[] {
   const byId = new Map(employees.map((employee) => [employee.id, employee]));
   const totals = new Map<string, PayrollLine>();
@@ -205,8 +222,11 @@ export function payrollSummary(
       payType: employee?.payType || "",
       payRate: round2(employee?.payRate || 0),
       hours: 0,
+      regularHours: 0,
+      overtimeHours: 0,
       unapprovedHours: 0,
       shiftsWorked: 0,
+      daysWorked: 0,
       daysOut: 0,
       grossCents: 0,
     };
@@ -216,30 +236,113 @@ export function payrollSummary(
   for (const employee of employees) if (employee.active) ensure(employee.id);
   const hourParts = new Map<string, number>();
   const unapprovedParts = new Map<string, number>();
+  const hourlyEntries = new Map<string, PayEntry[]>();
+  const workedDates = new Map<string, Set<string>>();
+  const outDates = new Map<string, Set<string>>();
+  const datesFor = (map: Map<string, Set<string>>, employeeId: string) => {
+    const set = map.get(employeeId) ?? new Set<string>();
+    map.set(employeeId, set);
+    return set;
+  };
   for (const entry of entries) {
     if (!inRange(entry.date, range.start, range.end)) continue;
     const hours = workedHours(entry);
     for (const employeeId of entry.employeeIds) {
       const line = ensure(employeeId);
-      line.grossCents += lineGrossCents(hours, entryRate(entry, byId.get(employeeId)));
-      hourParts.set(employeeId, (hourParts.get(employeeId) ?? 0) + Math.round(hours * 100));
-      if (!entry.approved)
+      const employee = byId.get(employeeId);
+      const hourly =
+        !employee || employee.payType === "Hourly" || employee.payType === "";
+      if (!entry.approved) {
         unapprovedParts.set(
           employeeId,
           (unapprovedParts.get(employeeId) ?? 0) + Math.round(hours * 100),
         );
+        continue;
+      }
+      hourParts.set(
+        employeeId,
+        (hourParts.get(employeeId) ?? 0) + Math.round(hours * 100),
+      );
+      if (hourly) {
+        const list = hourlyEntries.get(employeeId) ?? [];
+        list.push(entry);
+        hourlyEntries.set(employeeId, list);
+      } else if (entry.date) datesFor(workedDates, employeeId).add(entry.date);
+      void line;
     }
   }
-  for (const [employeeId, cents] of hourParts) ensure(employeeId).hours = cents / 100;
+  for (const [employeeId, cents] of hourParts) {
+    const line = ensure(employeeId);
+    line.hours = cents / 100;
+    line.regularHours = line.hours;
+  }
   for (const [employeeId, cents] of unapprovedParts)
     ensure(employeeId).unapprovedHours = cents / 100;
+  for (const [employeeId, list] of hourlyEntries) {
+    const line = ensure(employeeId);
+    const employee = byId.get(employeeId);
+    const byWeek = new Map<string, PayEntry[]>();
+    for (const entry of list) {
+      const key = weekRange(entry.date).start;
+      const week = byWeek.get(key) ?? [];
+      week.push(entry);
+      byWeek.set(key, week);
+    }
+    let regular = 0;
+    let overtime = 0;
+    for (const week of byWeek.values()) {
+      const sorted = [...week].sort(
+        (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
+      );
+      let room = 40;
+      for (const entry of sorted) {
+        const hours = workedHours(entry);
+        const regularPart = Math.min(hours, Math.max(room, 0));
+        const overtimePart = round2(hours - regularPart);
+        room = round2(room - regularPart);
+        const rate = entryRate(entry, employee);
+        line.grossCents += lineGrossCents(regularPart, rate);
+        line.grossCents += lineGrossCents(overtimePart, rate * 1.5);
+        regular += regularPart;
+        overtime += overtimePart;
+        if (entry.date) datesFor(workedDates, employeeId).add(entry.date);
+      }
+    }
+    line.regularHours = round2(regular);
+    line.overtimeHours = round2(overtime);
+  }
   for (const shift of shifts) {
     if (!inRange(shift.date, range.start, range.end)) continue;
-    const out = isDayOut(shift.notes);
+    const out = shiftIsOut(shift);
     for (const employeeId of shift.employeeIds) {
       const line = ensure(employeeId);
-      if (out) line.daysOut += 1;
-      else if (shift.status === "Completed") line.shiftsWorked += 1;
+      if (out) {
+        if (shift.date) datesFor(outDates, employeeId).add(shift.date);
+      } else if (shift.status === "Completed") {
+        line.shiftsWorked += 1;
+        if (shift.date) datesFor(workedDates, employeeId).add(shift.date);
+      }
+    }
+  }
+  const periodDays = inclusiveDays(range.start, range.end);
+  for (const line of totals.values()) {
+    const employee = byId.get(line.employeeId);
+    const outs = outDates.get(line.employeeId) ?? new Set<string>();
+    const worked = new Set(workedDates.get(line.employeeId) ?? []);
+    for (const day of outs) worked.delete(day);
+    line.daysOut = outs.size;
+    line.daysWorked = worked.size;
+    const rateCents = Math.round(round2(employee?.payRate || 0) * 100);
+    if (employee?.payType === "Per Cleaning")
+      line.grossCents = line.shiftsWorked * rateCents;
+    else if (employee?.payType === "Daily")
+      line.grossCents = line.daysWorked * rateCents;
+    else if (employee?.payType === "Salary") {
+      const deduction =
+        options?.prorateSalary && periodDays > 0
+          ? Math.round((rateCents * line.daysOut) / periodDays)
+          : 0;
+      line.grossCents = Math.max(0, rateCents - deduction);
     }
   }
   return [...totals.values()]
@@ -272,13 +375,15 @@ export function payrollDetails(input: {
       const employee = names.get(employeeId);
       const hours = workedHours(entry);
       const rate = entryRate(entry, employee);
+      const hourly =
+        !employee || employee.payType === "Hourly" || employee.payType === "";
       details.push({
         kind: "Time entry",
         employee: employee?.name || "Employee",
         date: entry.date,
         hours: hours.toFixed(2),
-        rate: rate.toFixed(2),
-        gross: moneyFromCents(lineGrossCents(hours, rate)),
+        rate: hourly ? rate.toFixed(2) : "",
+        gross: hourly ? moneyFromCents(lineGrossCents(hours, rate)) : "",
         status: entry.approved ? "Approved" : "Not approved",
         notes: entry.notes,
         client: input.clientName(entry.clientId),
@@ -296,7 +401,7 @@ export function payrollDetails(input: {
         hours: "",
         rate: "",
         gross: "",
-        status: isDayOut(shift.notes) ? "Out" : shift.status,
+        status: shiftIsOut(shift) ? "Out" : shift.status,
         notes: shift.notes,
         client: input.clientName(shift.clientId),
       });
@@ -328,8 +433,11 @@ const summaryHeader = [
   "Pay type",
   "Pay rate",
   "Worked hours",
+  "Regular hours",
+  "Overtime hours",
   "Unapproved hours",
   "Shifts worked",
+  "Days worked",
   "Days out",
   "Gross pay",
 ];
@@ -343,8 +451,11 @@ export function payrollCsv(lines: PayrollLine[], details?: PayrollDetail[]) {
         line.payType,
         line.payRate.toFixed(2),
         line.hours.toFixed(2),
+        line.regularHours.toFixed(2),
+        line.overtimeHours.toFixed(2),
         line.unapprovedHours.toFixed(2),
         String(line.shiftsWorked),
+        String(line.daysWorked),
         String(line.daysOut),
         moneyFromCents(line.grossCents),
       ]

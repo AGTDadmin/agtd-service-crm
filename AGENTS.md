@@ -8,4 +8,4 @@ Single-owner Next.js App Router app. Run `npm ci`, `npm test`, `npm run typechec
 - GET /api/health is the process health check. It does not call Airtable.
 - Preserve stable field names. Keep billing recurrence in lib/schedule.ts and test recovery before changing lib/billing.ts. Use decimal dollars at the Airtable boundary and integer cents for comparisons.
 - Use plain English, responsive layouts and hyphenated US phone numbers. Keep business street addresses off documents. Public pages expose a single document and accept only its own random bearer token.
-- Phase 2 and Phase 3 remain outside this implementation. Deploy one Node process per base.
+- Phase 2 covers pricing, schedules, payroll, payments, email, and crew access. Phase 3 remains outside this implementation. Deploy one Node process per base.

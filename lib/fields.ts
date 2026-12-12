@@ -12,7 +12,6 @@ export const readOnlyFields = new Set<Field>([
   "Balance",
   "Entry",
   "Labor Cost",
-  "Shift",
 ]);
 
 export const linkFields = new Set<Field>([
@@ -30,6 +29,7 @@ export const linkFields = new Set<Field>([
   "Invoice Lines",
   "Invoice",
   "Employee",
+  "Original Employee",
 ]);
 
 export function linkIds(value: unknown): string[] {

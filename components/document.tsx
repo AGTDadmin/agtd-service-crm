@@ -1,5 +1,4 @@
 import { documentData, type Kind } from "@/lib/documents";
-import { str, num, type Row } from "@/lib/db";
 import { money, safeUrl } from "@/lib/brand";
 import {
   recordPayment,
@@ -7,11 +6,22 @@ import {
   decide,
   convert,
   setPayLink,
+  voidDocument,
+  generatePayLink,
 } from "@/app/actions";
 import { Input, Select } from "./forms";
 import { methods } from "@/lib/schema";
 import { today } from "@/lib/schedule";
 import { publicUrl } from "@/lib/billing";
+import { realEmail } from "@/lib/email";
+import { squareConfigured } from "@/lib/square";
+import { arr, list, linked, num, str, type Row } from "@/lib/db";
+import { CopyLink } from "./copy-link";
+import { ConfirmButton } from "./confirm-button";
+import { ConvertModal } from "./convert-modal";
+function arrSafe(r: Row) {
+  return arr(r, "Converted Agreement")[0] || "";
+}
 export function Badge({ s }: { s: string }) {
   return (
     <span className="badge" data-status={s}>
@@ -33,7 +43,10 @@ export async function DocumentView({
     status = str(r, "Status"),
     token = str(r, "Public Token"),
     expired = q && status === "Sent" && d.until < today(),
-    pay = safeUrl(str(r, "Pay Link"));
+    pay = safeUrl(str(r, "Pay Link")),
+    liveMail = realEmail(),
+    square = squareConfigured(),
+    payments = admin && !q ? await list("payments") : [];
   const hidden = (
     <>
       <input type="hidden" name="id" value={r.id} />
@@ -157,29 +170,74 @@ export async function DocumentView({
       {admin && (
         <section className="card stack">
           <h2>{q ? "Quote actions" : "Invoice actions"}</h2>
+          {status !== "Void" && token && (
+            <CopyLink url={publicUrl(kind, r)} />
+          )}
+          {status === "Draft" && (
+            <p className="muted">
+              Customers can open this link after you send it.
+            </p>
+          )}
           <div className="row">
+            {status === "Draft" && (
+              <a className="btn secondary" href={"/admin/" + kind + "/" + r.id + "/edit"}>
+                Edit draft
+              </a>
+            )}
             {status === "Draft" ? (
               <form action={send}>
                 {hidden}
-                <button>Send {q ? "quote" : "invoice"}</button>
+                <button>
+                  {liveMail
+                    ? "Send " + (q ? "quote" : "invoice")
+                    : "Email not connected: Mark as sent"}
+                </button>
               </form>
             ) : (
               status !== "Void" && (
                 <a href={publicUrl(kind, r)}>Open customer link</a>
               )
             )}
-            {q && status === "Accepted" && (
-              <form action={convert}>
-                {hidden}
-                <button>
-                  {r.fields["Converted Agreement"]
-                    ? "Open service agreement"
-                    : "Convert to service agreement"}
-                </button>
-              </form>
+            {status !== "Void" && (
+              <ConfirmButton
+                action={voidDocument}
+                fields={{ id: r.id, kind }}
+                label={"Void " + (q ? "quote" : "invoice")}
+                message={
+                  "Void this " +
+                  (q ? "quote" : "invoice") +
+                  "? This cannot be undone from the office."
+                }
+                secondary
+              />
+            )}
+            {q && status === "Accepted" && !r.fields["Converted Agreement"] && (
+              <ConvertModal
+                action={convert}
+                quoteId={r.id}
+                frequency={str(r, "Proposed Billing Frequency")}
+                start={today()}
+                lines={d.lines.map((line) => ({
+                  id: line.id,
+                  description: str(line, "Description"),
+                }))}
+              />
+            )}
+            {q && status === "Accepted" && !!arrSafe(r) && (
+              <a className="btn" href={"/admin/agreements/" + arrSafe(r)}>
+                Open service agreement
+              </a>
             )}
           </div>
-          {!q && (
+          {!q && square && (
+            <form action={generatePayLink}>
+              {hidden}
+              <button type="submit" className="secondary">
+                Generate Square Pay Link
+              </button>
+            </form>
+          )}
+          {!q && !square && (
             <form action={setPayLink} className="row">
               {hidden}
               <Input
@@ -191,8 +249,29 @@ export async function DocumentView({
               <button className="secondary">Save pay link</button>
             </form>
           )}
+          {!q && pay && <p>Pay link saved.</p>}
+          {!q && (
+            <div className="stack">
+              <h3>Payment history</h3>
+              {payments.filter((row) => linked(row, "Invoice", r.id)).length ? (
+                payments
+                  .filter((row) => linked(row, "Invoice", r.id))
+                  .map((row) => (
+                    <div className="listrow" key={row.id}>
+                      <span>
+                        {str(row, "Date")} · {str(row, "Method")}
+                        {str(row, "Reference") ? " · " + str(row, "Reference") : ""}
+                      </span>
+                      <strong>{money(num(row, "Amount"))}</strong>
+                    </div>
+                  ))
+              ) : (
+                <p className="muted">No payments recorded yet.</p>
+              )}
+            </div>
+          )}
           {!q &&
-            ["Sent", "Overdue"].includes(status) &&
+            ["Sent", "Overdue", "Partially Paid"].includes(status) &&
             d.totals.balance > 0 && (
             <form action={recordPayment} className="stack">
               {hidden}

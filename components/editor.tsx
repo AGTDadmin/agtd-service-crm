@@ -80,7 +80,7 @@ export function Editor({
                   Quantity
                   <input
                     type="number"
-                    min=".01"
+                    min="0"
                     step=".01"
                     required
                     value={r.quantity}

@@ -15,6 +15,7 @@ export const tables = {
   entries: "Time Entries",
   shifts: "Shifts",
   expenses: "Expenses",
+  payments: "Payments",
 } as const;
 export type Table = keyof typeof tables;
 const defaults = fieldMap(
@@ -33,6 +34,7 @@ const defaults = fieldMap(
   "Billing Address",
   "Status",
   "Notes",
+  "Access Notes",
   "Portal Token",
   "Service Agreements",
   "Quotes",
@@ -46,6 +48,7 @@ const defaults = fieldMap(
   "End Date",
   "Service Days",
   "Visits Per Period",
+  "Pricing Mode",
   "Agreement Items",
   "Description",
   "Area",
@@ -80,6 +83,7 @@ const defaults = fieldMap(
   "Paid Date",
   "Payment Method",
   "Pay Link",
+  "Square Payment Link ID",
   "Last Reminder At",
   "Invoice Lines",
   "Invoice",
@@ -90,6 +94,9 @@ const defaults = fieldMap(
   "Pay Rate",
   "Hire Date",
   "PIN Hash",
+  "Login Enabled",
+  "Login Role",
+  "Password Hash",
   "Entry",
   "Employee",
   "Date",
@@ -102,6 +109,14 @@ const defaults = fieldMap(
   "Shift",
   "Start Time",
   "End Time",
+  "Out Reason",
+  "Original Employee",
+  "Cover Note",
+  "Photos",
+  "Completed Items",
+  "Payment",
+  "Reference",
+  "Method",
   "Vendor",
   "Category",
   "Amount",
@@ -137,11 +152,30 @@ export const methods = [
   "Other",
 ] as const;
 export const employeeStates = ["Active", "Inactive"] as const;
-export const payTypes = ["Hourly", "Salary"] as const;
-// Shifts.Status has no Out choice. Days out use Cancelled plus a note that starts with "Out:".
+export const payTypes = ["Hourly", "Per Cleaning", "Daily", "Salary"] as const;
 export const shiftStates = [
   "Draft",
   "Published",
   "Completed",
   "Cancelled",
+  "Out",
+] as const;
+export const pricingModes = ["Flat per period", "Per visit"] as const;
+export const outReasons = ["Sick", "No-Show", "Personal", "Other"] as const;
+export const loginRoles = ["Admin", "Manager", "Crew"] as const;
+export const quoteStates = [
+  "Draft",
+  "Sent",
+  "Accepted",
+  "Declined",
+  "Expired",
+  "Void",
+] as const;
+export const invoiceStates = [
+  "Draft",
+  "Sent",
+  "Partially Paid",
+  "Paid",
+  "Overdue",
+  "Void",
 ] as const;

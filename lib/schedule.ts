@@ -5,6 +5,12 @@ export const frequencies = [
   "Quarterly",
 ] as const;
 export type Frequency = (typeof frequencies)[number];
+const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export function weekdayOf(day: string) {
+  return weekdayNames[new Date(day + "T12:00:00Z").getUTCDay()];
+}
+
 export function addDays(day: string, days: number) {
   const d = new Date(day + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
