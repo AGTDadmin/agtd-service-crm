@@ -4,7 +4,6 @@ import { list, num, str } from "@/lib/db";
 import { brand } from "@/lib/brand";
 import { formatPhone } from "@/lib/format";
 import { emailStatus } from "@/lib/email";
-import { squareConfigured } from "@/lib/square";
 import { ColorField } from "@/components/color-field";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +14,6 @@ export default async function SettingsPage() {
   if (!record) throw Error("Create the business Settings record first.");
   const b = await brand();
   const email = emailStatus();
-  const square = squareConfigured();
   return (
     <main className="workspace stack" style={{ "--brand": b.color } as React.CSSProperties}>
       <a href="/admin">Back to the office</a>
@@ -27,9 +25,6 @@ export default async function SettingsPage() {
             Not configured
           </span>
         )}
-        <span className="badge" data-status={square ? "Active" : "Overdue"}>
-          Square payments: {square ? "Configured" : "Not configured"}
-        </span>
       </div>
       <form action={saveSettings} className="card stack">
         <label>

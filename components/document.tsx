@@ -7,14 +7,12 @@ import {
   convert,
   setPayLink,
   voidDocument,
-  generatePayLink,
 } from "@/app/actions";
 import { Input, Select } from "./forms";
 import { methods } from "@/lib/schema";
 import { today } from "@/lib/schedule";
 import { publicUrl } from "@/lib/billing";
 import { realEmail } from "@/lib/email";
-import { squareConfigured } from "@/lib/square";
 import { arr, list, linked, num, str, type Row } from "@/lib/db";
 import { CopyLink } from "./copy-link";
 import { ConfirmButton } from "./confirm-button";
@@ -45,7 +43,6 @@ export async function DocumentView({
     expired = q && status === "Sent" && d.until < today(),
     pay = safeUrl(str(r, "Pay Link")),
     liveMail = realEmail(),
-    square = squareConfigured(),
     payments = admin && !q ? await list("payments") : [];
   const hidden = (
     <>
@@ -229,27 +226,19 @@ export async function DocumentView({
               </a>
             )}
           </div>
-          {!q && square && (
-            <form action={generatePayLink}>
-              {hidden}
-              <button type="submit" className="secondary">
-                Generate Square Pay Link
-              </button>
-            </form>
-          )}
-          {!q && !square && (
-            <form action={setPayLink} className="row">
+          {!q && (
+            <form action={setPayLink} className="stack">
               {hidden}
               <Input
-                label="Online pay link"
+                label="Payment link URL"
                 name="pay"
                 type="url"
                 value={pay}
               />
-              <button className="secondary">Save pay link</button>
+              <button className="secondary">Save payment link</button>
             </form>
           )}
-          {!q && pay && <p>Pay link saved.</p>}
+          {!q && pay && <p>Payment link saved.</p>}
           {!q && (
             <div className="stack">
               <h3>Payment history</h3>

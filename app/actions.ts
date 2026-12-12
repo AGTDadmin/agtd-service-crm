@@ -26,12 +26,11 @@ import {
 } from "@/lib/db";
 import * as v from "@/lib/validation";
 import { addDays, today, weekdayOf } from "@/lib/schedule";
-import { publicUrl, sendDoc } from "@/lib/billing";
+import { sendDoc } from "@/lib/billing";
 import { rowFigures } from "@/lib/documents";
 import { breakdown, formatPhone } from "@/lib/format";
 import { hoursBetween, outNote, stripOutNote, weekRange } from "@/lib/payroll";
 import { applyPayment } from "@/lib/payments";
-import { createSquareLink, squareConfigured } from "@/lib/square";
 import { coveredByNote, coverLabel } from "@/lib/coverage";
 import {
   adminReturnPath,
@@ -375,31 +374,6 @@ export async function voidDocument(d: FormData) {
     await put(kind, { Status: "Void" }, id);
   });
   finish("/admin/" + kind + "/" + id);
-}
-export async function generatePayLink(d: FormData) {
-  await requireOffice();
-  const id = v.id.parse(d.get("id"));
-  if (!squareConfigured()) throw Error("Square is not configured.");
-  await exclusive(async () => {
-    const row = await get("invoices", id);
-    if (str(row, "Pay Link")) return;
-    const data = await import("@/lib/documents").then((mod) =>
-      mod.documentData("invoices", row),
-    );
-    const cents = Math.round(data.totals.balance * 100);
-    const link = await createSquareLink({
-      invoiceId: id,
-      label: data.label,
-      amountCents: cents,
-      redirectUrl: publicUrl("invoices", row),
-    });
-    await put(
-      "invoices",
-      { "Pay Link": link.url, "Square Payment Link ID": link.id },
-      id,
-    );
-  });
-  finish("/admin/invoices/" + id);
 }
 async function putShift(fields: Parameters<typeof put>[1], id?: string) {
   try {

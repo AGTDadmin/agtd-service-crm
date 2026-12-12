@@ -1,6 +1,5 @@
 import { notFound, redirect } from "next/navigation";
 import { requireOffice } from "@/lib/auth";
-import { signOut } from "@/app/actions";
 import {
   list,
   get,
@@ -32,6 +31,7 @@ import { shiftIsOut } from "@/lib/payroll";
 import { AgreementForm, ClientForm, DocForm } from "@/components/forms";
 import { DocumentView, Badge } from "@/components/document";
 import { StaffView, isStaffSection, staffSections } from "@/components/office";
+import { OfficeRail } from "@/components/office-rail";
 export const dynamic = "force-dynamic";
 const names = {
   clients: "Clients",
@@ -50,65 +50,6 @@ const path = (section: Section, id = "") =>
   "/admin/" + section + (id ? "/" + id : "");
 function isOffice(value: string): value is Section {
   return Object.hasOwn(names, value);
-}
-function NavIcon({ name }: { name: string }) {
-  const common = {
-    viewBox: "0 0 24 24",
-    className: "nav-icon",
-    "aria-hidden": true as const,
-  };
-  if (name === "dashboard")
-    return (
-      <svg {...common}>
-        <rect x="3" y="3" width="7" height="7" rx="1.5" />
-        <rect x="14" y="3" width="7" height="7" rx="1.5" />
-        <rect x="3" y="14" width="7" height="7" rx="1.5" />
-        <rect x="14" y="14" width="7" height="7" rx="1.5" />
-      </svg>
-    );
-  if (name === "clients" || name === "employees")
-    return (
-      <svg {...common}>
-        <circle cx="9" cy="8" r="3" />
-        <path d="M3.5 19c.6-3 2.7-4.5 5.5-4.5S14 16 14.5 19" />
-        <circle cx="17" cy="9" r="2.2" />
-        <path d="M16 14.6c2.2.3 3.8 1.6 4.5 4.4" />
-      </svg>
-    );
-  if (name === "agreements")
-    return (
-      <svg {...common}>
-        <rect x="6" y="3" width="12" height="18" rx="2" />
-        <path d="M9 8h6M9 12h6M9 16h4" />
-      </svg>
-    );
-  if (name === "quotes")
-    return (
-      <svg {...common}>
-        <path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
-        <path d="M14 3v5h5M9 13h6M9 17h4" />
-      </svg>
-    );
-  if (name === "invoices" || name === "payroll")
-    return (
-      <svg {...common}>
-        <rect x="4" y="3" width="16" height="18" rx="2" />
-        <path d="M8 8h8M8 12h8M8 16h5" />
-      </svg>
-    );
-  if (name === "schedules" || name === "settings")
-    return (
-      <svg {...common}>
-        <rect x="4" y="5" width="16" height="15" rx="2" />
-        <path d="M8 3v4M16 3v4M4 10h16" />
-      </svg>
-    );
-  return (
-    <svg {...common}>
-      <circle cx="12" cy="12" r="8" />
-      <path d="M12 8v5l3 2" />
-    </svg>
-  );
 }
 function heading(title: string, action?: React.ReactNode) {
   return (
@@ -671,65 +612,51 @@ export default async function Admin({
       </>
     );
   }
+  const links = [
+    {
+      href: "/admin",
+      label: "Dashboard",
+      icon: "dashboard",
+      current: !section,
+    },
+    ...(Object.keys(names) as Section[]).map((item) => ({
+      href: path(item),
+      label: names[item],
+      icon: item,
+      current: section === item,
+    })),
+    ...(Object.keys(staffSections) as (keyof typeof staffSections)[])
+      .filter(
+        (item) =>
+          me.role === "Admin" || (item !== "payroll" && item !== "employees"),
+      )
+      .map((item) => ({
+        href: "/admin/" + item,
+        label: staffSections[item],
+        icon: item,
+        current: section === item,
+      })),
+    ...(me.role === "Admin"
+      ? [
+          {
+            href: "/settings",
+            label: "Settings",
+            icon: "settings",
+            current: false,
+          },
+        ]
+      : []),
+  ];
   return (
     <div
       className="shell"
       style={{ "--brand": b.color } as React.CSSProperties}
     >
-      <aside className="rail">
-        <div className="identity">
-          {(b.attachment || process.env.BRAND_LOGO_PATH) && (
-            <span className="logo-mark rounded-full overflow-hidden">
-              <img className="rounded-full object-cover" src="/api/logo" alt="" />
-            </span>
-          )}
-          <strong>{b.name}</strong>
-        </div>
-        <nav>
-          <a href="/admin" aria-current={!section ? "page" : undefined}>
-            <NavIcon name="dashboard" />
-            <span>Dashboard</span>
-          </a>
-          {(Object.keys(names) as Section[]).map((s) => (
-            <a
-              key={s}
-              aria-current={section === s ? "page" : undefined}
-              href={path(s)}
-            >
-              <NavIcon name={s} />
-              <span>{names[s]}</span>
-            </a>
-          ))}
-          {(Object.keys(staffSections) as (keyof typeof staffSections)[])
-            .filter(
-              (item) =>
-                me.role === "Admin" ||
-                (item !== "payroll" && item !== "employees"),
-            )
-            .map((s) => (
-              <a
-                key={s}
-                aria-current={section === s ? "page" : undefined}
-                href={"/admin/" + s}
-              >
-                <NavIcon name={s} />
-                <span>{staffSections[s]}</span>
-              </a>
-            ))}
-          {me.role === "Admin" && (
-            <a href="/settings">
-              <NavIcon name="settings" />
-              <span>Settings</span>
-            </a>
-          )}
-        </nav>
-        <footer>
-          <small>Profit and loss, accountant exports, and the client portal come later.</small>
-          <form action={signOut}>
-            <button>Sign out</button>
-          </form>
-        </footer>
-      </aside>
+      <OfficeRail
+        name={b.name}
+        showLogo={Boolean(b.attachment || process.env.BRAND_LOGO_PATH)}
+        links={links}
+      />
       <main className="workspace">{await content()}</main>
     </div>
   );
