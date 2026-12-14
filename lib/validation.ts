@@ -13,6 +13,7 @@ import {
   weekdays,
 } from "./schema";
 import { frequencies } from "./schedule";
+import { presetIds, securities } from "./mail-presets";
 export const id = z.string().regex(/^rec[a-zA-Z0-9]{14}$/);
 const optionalId = z.union([id, z.literal("")]);
 const name = z.string().trim().min(1).max(300),
@@ -216,4 +217,18 @@ export const payPeriod = z
 export const pinInput = z.object({
   phone: z.string().regex(/^\d{3}-\d{3}-\d{4}$/),
   pin: z.string().regex(/^\d{4,6}$/),
+});
+export const mailboxInput = z.object({
+  preset: z.enum(presetIds),
+  fromName: z.string().trim().min(1).max(120),
+  email: z.email(),
+  password: z.string().min(1).max(200),
+  smtpHost: z.string().trim().max(253).optional().default(""),
+  smtpPort: z.string().trim().max(6).optional().default(""),
+  security: z.enum(securities).optional().default("starttls"),
+});
+export const helpQuestionInput = z.object({
+  name: z.string().trim().min(1).max(120),
+  message: z.string().trim().min(1).max(4000),
+  topic: z.string().trim().max(200).optional().default(""),
 });

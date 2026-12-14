@@ -12,7 +12,8 @@ import { Input, Select } from "./forms";
 import { methods } from "@/lib/schema";
 import { today } from "@/lib/schedule";
 import { publicUrl } from "@/lib/billing";
-import { realEmail } from "@/lib/email";
+import { emailHold, realEmail } from "@/lib/email";
+import { EmailBanner } from "./email-banner";
 import { arr, list, linked, num, str, type Row } from "@/lib/db";
 import { CopyLink } from "./copy-link";
 import { ConfirmButton } from "./confirm-button";
@@ -42,7 +43,8 @@ export async function DocumentView({
     token = str(r, "Public Token"),
     expired = q && status === "Sent" && d.until < today(),
     pay = safeUrl(str(r, "Pay Link")),
-    liveMail = realEmail(),
+    hold = admin ? emailHold() : null,
+    liveMail = admin ? realEmail() : false,
     payments = admin && !q ? await list("payments") : [];
   const hidden = (
     <>
@@ -55,6 +57,7 @@ export async function DocumentView({
       className="stack"
       style={{ "--brand": d.b.color } as React.CSSProperties}
     >
+      {admin && <EmailBanner />}
       <article className="card stack paper">
         <div className="heading">
           <div className="row">
@@ -182,14 +185,20 @@ export async function DocumentView({
               </a>
             )}
             {status === "Draft" ? (
-              <form action={send}>
-                {hidden}
-                <button>
-                  {liveMail
-                    ? "Send " + (q ? "quote" : "invoice")
-                    : "Email not connected: Mark as sent"}
+              hold ? (
+                <button type="button" disabled>
+                  Email needs a server fix before sending
                 </button>
-              </form>
+              ) : (
+                <form action={send}>
+                  {hidden}
+                  <button>
+                    {liveMail
+                      ? "Send " + (q ? "quote" : "invoice")
+                      : "Email not connected: Mark as sent"}
+                  </button>
+                </form>
+              )
             ) : (
               status !== "Void" && (
                 <a href={publicUrl(kind, r)}>Open customer link</a>

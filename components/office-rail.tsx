@@ -62,6 +62,14 @@ function NavIcon({ name }: { name: string }) {
         <path d="M8 3v4M16 3v4M4 10h16" />
       </svg>
     );
+  if (name === "help")
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9.2 9.2a2.8 2.8 0 1 1 3.6 2.7c-.8.3-1.3.9-1.3 1.7V15" />
+        <path d="M12 17.5h.01" />
+      </svg>
+    );
   return (
     <svg {...common}>
       <circle cx="12" cy="12" r="8" />

@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cron } from "../../lib/billing";
 import { exclusive, type Row } from "../../lib/db";
 import { today, addDays } from "../../lib/schedule";
@@ -59,6 +62,7 @@ test("two overlapping runs issue one draft invoice when email is not configured;
     SESSION_SECRET: "x".repeat(48),
     EMAIL_PROVIDER: "console",
     BRAND_LOGO_PATH: "",
+    DATA_DIR: mkdtempSync(join(tmpdir(), "crm-billing-")),
   });
   const original = global.fetch;
   let seq = 10,

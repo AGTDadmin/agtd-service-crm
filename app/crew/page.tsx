@@ -11,6 +11,7 @@ import {
   saveChecklist,
   uploadJobPhoto,
 } from "@/app/crew-actions";
+import { crewHelp } from "@/lib/help-guide";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ export default async function CrewPage({
           <button>Sign in</button>
           <a href="/login">Office sign in</a>
         </form>
+        <CrewHelp />
       </main>
     );
   }
@@ -93,7 +95,19 @@ export default async function CrewPage({
           <p className="empty">No jobs on your schedule today.</p>
         </section>
       )}
+      <CrewHelp />
     </main>
+  );
+}
+
+function CrewHelp() {
+  return (
+    <section className="card stack">
+      <h2>Help</h2>
+      {crewHelp.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+    </section>
   );
 }
 
