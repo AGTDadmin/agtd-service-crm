@@ -30,8 +30,10 @@ import { expectedVisitCount } from "@/lib/visits";
 import { shiftIsOut } from "@/lib/payroll";
 import { AgreementForm, ClientForm, DocForm } from "@/components/forms";
 import { DocumentView, Badge } from "@/components/document";
-import { StaffView, isStaffSection, staffSections } from "@/components/office";
+import { StaffView, isStaffSection } from "@/components/office";
 import { OfficeRail } from "@/components/office-rail";
+import { officeLinks } from "@/components/office-links";
+import { EmailBanner } from "@/components/email-banner";
 export const dynamic = "force-dynamic";
 const names = {
   clients: "Clients",
@@ -470,6 +472,7 @@ export default async function Admin({
       });
       return (
         <>
+          {(section === "quotes" || section === "invoices") && <EmailBanner />}
           {heading(
             names[section],
             <LinkButton href={path(section, "new")}>
@@ -555,6 +558,7 @@ export default async function Admin({
       );
       return (
         <>
+          <EmailBanner />
           {heading("Edit " + singular[section])}
           <DocForm
             kind={section}
@@ -583,6 +587,7 @@ export default async function Admin({
         : "";
     return (
       <>
+        {(section === "quotes" || section === "invoices") && <EmailBanner />}
         {heading((r ? "Edit " : "New ") + singular[section])}
         {section === "clients" ? (
           <ClientForm r={r} />
@@ -612,41 +617,7 @@ export default async function Admin({
       </>
     );
   }
-  const links = [
-    {
-      href: "/admin",
-      label: "Dashboard",
-      icon: "dashboard",
-      current: !section,
-    },
-    ...(Object.keys(names) as Section[]).map((item) => ({
-      href: path(item),
-      label: names[item],
-      icon: item,
-      current: section === item,
-    })),
-    ...(Object.keys(staffSections) as (keyof typeof staffSections)[])
-      .filter(
-        (item) =>
-          me.role === "Admin" || (item !== "payroll" && item !== "employees"),
-      )
-      .map((item) => ({
-        href: "/admin/" + item,
-        label: staffSections[item],
-        icon: item,
-        current: section === item,
-      })),
-    ...(me.role === "Admin"
-      ? [
-          {
-            href: "/settings",
-            label: "Settings",
-            icon: "settings",
-            current: false,
-          },
-        ]
-      : []),
-  ];
+  const links = officeLinks(me.role, section ? "/admin/" + section : "/admin");
   return (
     <div
       className="shell"

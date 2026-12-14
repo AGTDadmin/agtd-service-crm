@@ -15,7 +15,10 @@ import {
   type Fields,
 } from "./db";
 import { documentData, pdf, rowFigures, type Kind } from "./documents";
-import { emailProvider, realEmail } from "./email";
+import { emailHold, emailProvider, realEmail } from "./email";
+import { mailboxStatus } from "./mailbox";
+import { recurringMailAllowed } from "./mail-presets";
+import { claimSend, releaseSend } from "./send-ledger";
 import { invoiceLine } from "./visits";
 import { createSquareLink, squareConfigured } from "./square";
 import { frequencies, periods, today, addDays, reminderDue } from "./schedule";
@@ -53,6 +56,8 @@ export async function sendDoc(kind: Kind, r: Row, reminder = false) {
     }
   }
   const stamp = new Date().toISOString();
+  const hold = emailHold();
+  if (hold) throw Error(hold);
   if (!realEmail()) {
     if (reminder) return;
     await put(kind, { "Sent At": stamp, Status: "Sent" }, current.id);
@@ -90,8 +95,13 @@ export async function cron() {
   let issued = 0,
     reminders = 0;
   let live = false;
+  let autoSend = false;
+  let mailState = "off";
   try {
+    const status = mailboxStatus();
+    mailState = status.state;
     live = realEmail();
+    autoSend = recurringMailAllowed(status);
   } catch (error) {
     return {
       issued,
@@ -105,9 +115,21 @@ export async function cron() {
       email: "not-configured",
     };
   }
-  if (!live)
+  if (mailState === "reauth")
+    console.info(
+      "[invoices] Microsoft sign-in expired. Recurring invoices were left as drafts. Sign in with Microsoft again.",
+    );
+  else if (mailState === "locked")
+    console.info(
+      "[invoices] The saved mailbox could not be unlocked. Recurring invoices were left as drafts and reminders were not sent.",
+    );
+  else if (!live)
     console.info(
       "[invoices] Real email is not configured. Recurring invoices were left as drafts and reminders were not sent.",
+    );
+  else if (!autoSend)
+    console.info(
+      "[invoices] Recurring invoices were left as drafts. Turn on Automatically email recurring invoices after email is connected.",
     );
   const agreements = await list("agreements");
   const invoices = await list("invoices");
@@ -184,8 +206,24 @@ export async function cron() {
                 "Unit Price": line.unitPrice,
               });
             }
-            if (!live) return;
-            await sendDoc("invoices", await get("invoices", r.id));
+            if (!autoSend) return;
+            const period = str(r, "Period Start");
+            // Claim agreement + period before delivery so a retry cannot send a second copy.
+            if (!claimSend(a.id, period)) {
+              if (!str(r, "Sent At"))
+                await put(
+                  "invoices",
+                  { "Sent At": new Date().toISOString(), Status: "Sent" },
+                  r.id,
+                );
+              return;
+            }
+            try {
+              await sendDoc("invoices", await get("invoices", r.id));
+            } catch (error) {
+              releaseSend(a.id, period);
+              throw error;
+            }
           },
           advance: async () => {
             await put("agreements", { "Next Invoice Date": p.next }, a.id);
@@ -212,7 +250,7 @@ export async function cron() {
     try {
       if (str(r, "Status") === "Sent" && num(r, "Amount Paid") <= 0)
         await put("invoices", { Status: "Overdue" }, r.id);
-      if (live && reminderDue(str(r, "Last Reminder At"))) {
+      if (live && !emailHold() && reminderDue(str(r, "Last Reminder At"))) {
         await sendDoc("invoices", r, true);
         reminders++;
       }

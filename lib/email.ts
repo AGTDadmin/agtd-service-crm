@@ -1,11 +1,20 @@
 import "server-only";
 import nodemailer from "nodemailer";
+import {
+  disconnectedCopy,
+  envFallbackCopy,
+  lockedCopy,
+  microsoftReauthCopy,
+} from "./mail-copy";
+import { mailboxSecret, mailboxStatus } from "./mailbox";
+import { sendGraphMail } from "./microsoft-mail";
+import { formatFrom, transportOptions } from "./smtp";
 
 export interface Message {
   to: string;
   subject: string;
   text: string;
-  attachment: { name: string; bytes: Buffer };
+  attachment?: { name: string; bytes: Buffer };
 }
 export interface EmailProvider {
   checkReady?(): void;
@@ -31,14 +40,34 @@ export function emailReady() {
   return false;
 }
 
-export function realEmail() {
+function envMailReady() {
   return emailMode() !== "console" && emailReady();
 }
 
+export function emailHold() {
+  const state = mailboxStatus().state;
+  if (state === "locked") return lockedCopy;
+  if (state === "reauth") return microsoftReauthCopy;
+  return null;
+}
+
+export function emailNotice() {
+  const state = mailboxStatus().state;
+  if (state === "connected" || state === "locked" || state === "reauth") return null;
+  return envMailReady() ? envFallbackCopy : disconnectedCopy;
+}
+
+export function realEmail() {
+  if (mailboxStatus().state === "connected") return true;
+  return envMailReady();
+}
+
 export function emailStatus(): {
-  provider: "SMTP" | "Resend" | "Console";
+  provider: "SMTP" | "Resend" | "Console" | "Mailbox";
   ready: boolean;
 } {
+  const state = mailboxStatus().state;
+  if (state === "connected") return { provider: "Mailbox", ready: true };
   try {
     const mode = emailMode();
     if (mode === "smtp") return { provider: "SMTP", ready: emailReady() };
@@ -55,11 +84,22 @@ const consoleProvider: EmailProvider = {
       to: message.to,
       subject: message.subject,
       text: message.text.replace(/\/share\/[^\s]+/g, "/share/[private link]"),
-      attachment: message.attachment.name,
-      bytes: message.attachment.bytes.length,
+      attachment: message.attachment?.name,
+      bytes: message.attachment?.bytes.length ?? 0,
     });
   },
 };
+
+function pdfAttachment(message: Message) {
+  if (!message.attachment) return undefined;
+  return [
+    {
+      filename: message.attachment.name,
+      content: message.attachment.bytes,
+      contentType: "application/pdf",
+    },
+  ];
+}
 
 async function sendSmtp(message: Message) {
   const port = Number(process.env.SMTP_PORT || 587);
@@ -69,22 +109,35 @@ async function sendSmtp(message: Message) {
     host: process.env.SMTP_HOST,
     port,
     secure,
-    auth: user
-      ? { user, pass: process.env.SMTP_PASS || "" }
-      : undefined,
+    auth: user ? { user, pass: process.env.SMTP_PASS || "" } : undefined,
   });
   await transporter.sendMail({
     from: process.env.EMAIL_FROM,
     to: message.to,
     subject: message.subject,
     text: message.text,
-    attachments: [
-      {
-        filename: message.attachment.name,
-        content: message.attachment.bytes,
-        contentType: "application/pdf",
-      },
-    ],
+    attachments: pdfAttachment(message),
+  });
+}
+
+async function sendConnected(message: Message) {
+  const secret = mailboxSecret();
+  if (!secret) throw Error(emailHold() || "Email is not configured.");
+  const transporter = nodemailer.createTransport(
+    transportOptions({
+      host: secret.smtpHost,
+      port: secret.smtpPort,
+      security: secret.security,
+      user: secret.email,
+      pass: secret.password,
+    }),
+  );
+  await transporter.sendMail({
+    from: formatFrom(secret.fromName, secret.email),
+    to: message.to,
+    subject: message.subject,
+    text: message.text,
+    attachments: pdfAttachment(message),
   });
 }
 
@@ -100,12 +153,14 @@ async function sendResend(message: Message) {
       to: [message.to],
       subject: message.subject,
       text: message.text,
-      attachments: [
-        {
-          filename: message.attachment.name,
-          content: message.attachment.bytes.toString("base64"),
-        },
-      ],
+      attachments: message.attachment
+        ? [
+            {
+              filename: message.attachment.name,
+              content: message.attachment.bytes.toString("base64"),
+            },
+          ]
+        : undefined,
     }),
     signal: AbortSignal.timeout(20000),
   });
@@ -113,6 +168,29 @@ async function sendResend(message: Message) {
 }
 
 export function emailProvider(): EmailProvider {
+  const status = mailboxStatus();
+  const hold = emailHold();
+  if (hold) {
+    return {
+      async send() {
+        throw Error(hold);
+      },
+    };
+  }
+  if (status.state === "connected" && status.method === "microsoft") {
+    return {
+      async send(message) {
+        await sendGraphMail(message);
+      },
+    };
+  }
+  if (status.state === "connected" && status.method === "smtp") {
+    return {
+      async send(message) {
+        await sendConnected(message);
+      },
+    };
+  }
   const mode = emailMode();
   if (mode === "console") return consoleProvider;
   if (!emailReady()) throw Error("Email is not configured.");

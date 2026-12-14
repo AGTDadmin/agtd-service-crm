@@ -1,10 +1,12 @@
+# Compose interpolates .env. Keep only HOST_PORT there.
+# App secrets, including bcrypt hashes, belong in .env.runtime so $ is not expanded.
 services:
   web:
     build: .
     restart: unless-stopped
     init: true
     env_file:
-      - path: .env
+      - path: .env.runtime
         format: raw
     environment:
       PORT: "3000"
@@ -12,6 +14,7 @@ services:
       - "127.0.0.1:${HOST_PORT:-3000}:3000"
     volumes:
       - ./branding:/branding:ro
+      - crm-data:/app/data
     logging:
       options:
         max-size: "10m"
@@ -28,3 +31,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 25s
+
+volumes:
+  crm-data:

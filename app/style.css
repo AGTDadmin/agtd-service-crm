@@ -590,6 +590,46 @@ button:disabled {
     margin: 15px auto;
   }
 }
+.banner {
+  background: #fff7e8;
+  border: 1px solid #efd7a5;
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+.banner.good {
+  background: #e7f6ec;
+  border-color: #b7dfc4;
+}
+.banner.bad {
+  background: #fdeceb;
+  border-color: #f0c2be;
+}
+.guide {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 2px 18px;
+}
+.guide summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 12px 0;
+}
+.guide-body {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 16px;
+}
+.guide-body ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 6px;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 @media (max-width: 780px) and (prefers-reduced-motion: reduce) {
   .rail-menu {
     transition: none;
