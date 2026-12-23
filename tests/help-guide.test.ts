@@ -47,6 +47,8 @@ test("help copy uses real controls and no em dashes or parenthesized phone numbe
     "Office login",
     "Login role",
     "Crew PIN",
+    "Create password link",
+    "Save password",
   ]) {
     assert.match(copy, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }

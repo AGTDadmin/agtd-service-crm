@@ -5,10 +5,19 @@ import { z } from "zod";
 import {
   login,
   logout,
+  noteSetPasswordFailure,
   randomToken,
   requireAdmin,
   requireOffice,
+  setPasswordBlocked,
+  startOfficeSession,
 } from "@/lib/auth";
+import {
+  canCreatePasswordLink,
+  completePasswordSetup,
+  passwordLinkNeedCopy,
+} from "@/lib/password-setup";
+import { issuePasswordToken } from "@/lib/password-tokens";
 import {
   AirtableError,
   arr,
@@ -395,9 +404,6 @@ export async function saveEmployee(d: FormData) {
   if (p.loginEnabled === "yes" && !p.loginRole)
     throw Error("Choose a login role before enabling office login.");
   const r = await exclusive(async () => {
-    const current = p.id ? await get("employees", p.id) : undefined;
-    if (p.loginEnabled === "yes" && !p.password && !str(current || { id: "", fields: {} }, "Password Hash"))
-      throw Error("Set a password before enabling office login.");
     const saved = await put(
       "employees",
       {
@@ -428,6 +434,51 @@ export async function saveEmployee(d: FormData) {
     return saved;
   });
   finish("/admin/employees/" + r.id);
+}
+export async function createPasswordLink(
+  _prev: { url: string; error: string },
+  d: FormData,
+) {
+  await requireAdmin();
+  const id = v.id.parse(string(d, "id"));
+  const employee = await get("employees", id);
+  if (!canCreatePasswordLink(employee))
+    return { url: "", error: passwordLinkNeedCopy };
+  if (!process.env.APP_URL)
+    return {
+      url: "",
+      error: "Set APP_URL on the server before creating a password link.",
+    };
+  const issued = await issuePasswordToken(employee.id);
+  return {
+    url: new URL("/set-password?token=" + issued.token, process.env.APP_URL).href,
+    error: "",
+  };
+}
+export async function setPassword(d: FormData) {
+  const token = string(d, "token");
+  const retry = (failed: string): never => {
+    const query = new URLSearchParams({ failed });
+    if (token) query.set("token", token);
+    redirect("/set-password?" + query);
+  };
+  if (await setPasswordBlocked()) retry("later");
+  const result = await completePasswordSetup({
+    token,
+    password: string(d, "password"),
+    confirm: string(d, "confirm"),
+  });
+  if (!result.ok) {
+    await noteSetPasswordFailure();
+    retry(result.retry ? "password" : "link");
+  } else {
+    try {
+      await startOfficeSession(result.role, result.employeeId, result.passwordHash);
+    } catch {
+      redirect("/login?ready=1");
+    }
+    redirect(result.role === "Crew" ? "/crew" : "/admin");
+  }
 }
 export async function saveShift(d: FormData) {
   await requireOffice();

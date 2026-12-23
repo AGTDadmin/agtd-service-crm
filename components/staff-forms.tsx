@@ -124,6 +124,8 @@ export function EmployeeForm({ r = empty }: { r?: Row }) {
       <p className="muted">
         {str(r, "PIN Hash") ? "A crew PIN is set." : "No crew PIN yet."}{" "}
         {str(r, "Password Hash") ? "An office password is set." : "No office password yet."} Leave the password and PIN blank to keep them.
+        You can turn office login on without a password, then open the employee
+        and press Create password link so they can choose their own.
       </p>
       <button>Save employee</button>
     </form>
