@@ -2,8 +2,10 @@ import { Fragment, type ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { approveHours, generateWeek } from "@/app/actions";
 import { EmployeeForm, ShiftForm, TimeForm } from "./staff-forms";
+import { PasswordLinkPanel } from "./password-link";
+import { canCreatePasswordLink } from "@/lib/password-setup";
 import { Badge } from "./document";
-import { arr, idPattern, linked, list, num, str, type Row } from "@/lib/db";
+import { arr, flag, idPattern, linked, list, num, str, type Row } from "@/lib/db";
 import { money } from "@/lib/brand";
 import { formatPhone } from "@/lib/format";
 import { loadStaff, rowEmployee, rowEntry, rowShift } from "@/lib/payroll-data";
@@ -234,11 +236,19 @@ export async function StaffView({
             </p>
             {str(row, "Hire Date") && <p>Hired {displayDay(str(row, "Hire Date"))}</p>}
             <p className="muted whitespace-pre-line">{str(row, "Notes")}</p>
+            <p>
+              Office login: {flag(row, "Login Enabled") ? "yes" : "no"}
+              {str(row, "Login Role") ? " · " + str(row, "Login Role") : ""}
+              {str(row, "Password Hash")
+                ? " · password set"
+                : " · no password yet"}
+            </p>
             <p className="row">
               <a href={"/admin/schedules/new?employee=" + row.id}>Add shift</a>
               <a href={"/admin/hours/new?employee=" + row.id}>Log hours</a>
             </p>
           </section>
+          {canCreatePasswordLink(row) && <PasswordLinkPanel employeeId={row.id} />}
           <section className="card">
             <h2>Recent shifts</h2>
             <ShiftList

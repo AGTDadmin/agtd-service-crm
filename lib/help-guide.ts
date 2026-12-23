@@ -19,6 +19,10 @@ export const helpGuide: HelpSection[] = [
       },
       {
         type: "p",
+        text: "After you sign in, the dashboard is the first page. Use the menu to open Clients, Quotes, Invoices, Schedules, Hours, and Help. Admins also see Employees, Payroll, and Settings. Open Help any time for the steps on each page.",
+      },
+      {
+        type: "p",
         text: "Three roles are used. Admin can open every office page, including Employees, Payroll, and Settings. Manager can open the dashboard, clients, service agreements, quotes, invoices, schedules, and hours. Manager does not see Employees, Payroll, or Settings. Crew does not use the office menu. Crew signs in at the crew page with a phone number and a PIN.",
       },
       {
@@ -28,9 +32,10 @@ export const helpGuide: HelpSection[] = [
       {
         type: "ul",
         items: [
-          "Office login is Login Enabled. Set it to yes before that person can sign in to the office. Set it to no to turn the office login off without deleting the person.",
+          "Office login is Login Enabled. Set it to yes before that person can sign in to the office. Set it to no to turn the office login off without deleting the person. You can save yes before a password is set.",
           "Login role is Admin, Manager, or Crew. Admin and Manager use the office sign-in page. A Crew role sent through the office sign-in page is taken to the crew page.",
           "New office password sets the office password. Leave it blank and press Save employee to keep the current password.",
+          "Create password link is on the employee page for an Active person who has an email and a login role. Press it, then Copy link, and send that one-time link by text or email. The person opens the link, types a new password twice, and presses Save password. The link expires in 48 hours and works once. A new link cancels any unused link from before. Use this when you invite someone, or when they need a new password and email is not connected.",
           "Crew PIN is the 4 to 6 digit PIN for the crew page. The phone number on the employee must match what they type, in the form 334-246-1179. Clear PIN set to yes removes the PIN when you press Save employee.",
         ],
       },

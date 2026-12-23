@@ -210,3 +210,21 @@ export async function loginCrew(phone: string, pin: string) {
 export async function logout() {
   (await cookies()).set(cookie, "", sessionOptions(0));
 }
+export async function setPasswordBlocked() {
+  return blocked("set-password:" + (await clientIp()));
+}
+export async function noteSetPasswordFailure() {
+  fail("set-password:" + (await clientIp()));
+}
+export async function startOfficeSession(
+  role: Role,
+  employeeId: string,
+  passwordHash: string,
+) {
+  await setSession({
+    role,
+    employeeId,
+    kind: "office",
+    binding: passwordHash,
+  });
+}

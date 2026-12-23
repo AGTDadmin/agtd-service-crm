@@ -1,7 +1,13 @@
 "use client";
 import { useState } from "react";
 
-export function CopyLink({ url }: { url: string }) {
+export function CopyLink({
+  url,
+  label = "Customer link",
+}: {
+  url: string;
+  label?: string;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="stack">
@@ -18,7 +24,7 @@ export function CopyLink({ url }: { url: string }) {
       >
         {copied ? "Link copied" : "Copy link"}
       </button>
-      <input readOnly value={url} aria-label="Customer link" />
+      <input readOnly value={url} aria-label={label} />
     </div>
   );
 }
